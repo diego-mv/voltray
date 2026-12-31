@@ -1,8 +1,21 @@
 # Voltray
 
-A lightweight Windows 11 tray app that shows the battery level of your wireless devices.
+A lightweight Windows 11 tray app that shows the battery level of your wireless devices, along with system load, network and audio controls.
 
 Click the tray icon to open the panel. Click a device to rename it, change its icon, reorder it, hide it or pin it to the tray. Right-click the tray icon to refresh, open settings or quit.
+
+The tray icon shows the most urgent fact: a hot graphics card, then a low battery, then a bolt while something charges, then the device you chose.
+
+## Panel
+
+- **Summary**: batteries, processor, graphics, memory, network and volume. Choose the sections in settings.
+- **Devices**: connection and time left for each device. The estimate appears after the level has dropped (or risen) two steps.
+- **System**: the last minute of load, the busiest programs and free disk space.
+- **Audio**: output device, volume of each app and a system-wide microphone mute.
+
+Alerts for low battery and high graphics temperature can be postponed or muted until midnight. They wait while a full-screen program is running.
+
+Processor temperature is not shown: Windows does not offer it to normal programs.
 
 ## Supported devices
 
@@ -20,11 +33,12 @@ A device that stops answering keeps its last level for 15 minutes, then shows as
 
 ## Settings
 
-The interface is in English or Spanish and follows the Windows language unless you choose one. Most options are in the panel. They are saved to `%APPDATA%\voltray\config.toml`, where `accent` also takes any `"#rrggbb"` color. Restart the app after editing the file.
+The interface is in English or Spanish and follows the Windows language unless you choose one. Most options are in the panel. They are saved to `%APPDATA%\voltray\config.toml`, where `accent` also takes any `"#rrggbb"` color. Restart the app after editing the file. Known devices and what was learned about their batteries are in `devices.toml`, in the same folder.
 
 ## Command line
 
 - `voltray --demo` runs with sample devices and saves nothing.
+- `voltray --render <folder>` (debug builds) draws every screen to image files without opening a window.
 - `voltray --probe` prints the current readings. Pipe the output, for example `voltray --probe | more`.
 
 ## Build

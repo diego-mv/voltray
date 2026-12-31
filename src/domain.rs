@@ -84,7 +84,7 @@ pub struct Store {
     pub devices: Vec<Device>,
     #[serde(skip)]
     alerted: HashSet<String>,
-    #[serde(skip)]
+    #[serde(default)]
     muted: HashMap<String, u64>,
 }
 
@@ -267,9 +267,11 @@ mod tests {
         let mut r = reading("a", "A", 50, true);
         r.parts = vec![Part { slot: Slot::Case, level: 40, charging: false }];
         s.apply(vec![r], T);
+        s.snooze("a", T + 600);
         let back: Store = toml::from_str(&toml::to_string(&s).unwrap()).unwrap();
         assert_eq!(back.devices[0].reading, s.devices[0].reading);
         assert_eq!(back.devices[0].track, s.devices[0].track);
         assert!(!back.devices[0].online);
+        assert_eq!(back.muted, s.muted);
     }
 }

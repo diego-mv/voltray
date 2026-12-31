@@ -296,7 +296,10 @@ impl App {
         let load = &snapshot.load;
         let temperature = load.gpu.as_ref().and_then(|g| g.temperature);
         let ram = load.ram_used as f32 * 100.0 / load.ram_total.max(1) as f32;
-        self.history.push_back((Instant::now(), [load.cpu, load.gpu.as_ref().map_or(0.0, |g| g.load), ram]));
+        // The first processor sample has nothing to compare with and reads 0.
+        if !self.history.is_empty() || load.cpu > 0.0 {
+            self.history.push_back((Instant::now(), [load.cpu, load.gpu.as_ref().map_or(0.0, |g| g.load), ram]));
+        }
         // One point older than the window, so the line starts at its edge.
         while self.history.get(1).is_some_and(|(at, _)| at.elapsed() > HISTORY) {
             self.history.pop_front();
