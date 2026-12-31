@@ -11,7 +11,7 @@ Click the tray icon to open the panel. Click a device to rename it, change its i
 | Windows Bluetooth | Any device whose battery Windows knows, classic or low energy, such as Sony headphones and phones | iPhone |
 | Logitech HID++ 2.0 | Mice, keyboards and headsets over a receiver, cable or Bluetooth | PRO X Wireless |
 | HyperX dongle | Cloud Flight S | Cloud Flight S |
-| Sony HID | DualSense and DualSense Edge over USB or Bluetooth | No |
+| Sony HID | DualSense and DualSense Edge over USB or Bluetooth | DualSense, while charging |
 | Apple broadcasts | AirPods and Beats: each bud and the case, in 10% steps | No |
 
 AirPods broadcasts are anonymous, so any AirPods very close to the PC are shown. The case only reports while its lid is open or a bud is inside.
