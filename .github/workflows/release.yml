@@ -1,0 +1,59 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up the toolchain
+        run: |
+          rustup toolchain install 1.101.0-x86_64-pc-windows-gnu --profile minimal
+          rustup default 1.101.0-x86_64-pc-windows-gnu
+          choco install innosetup --no-progress -y
+          gcc --version
+          windres --version
+
+      - name: Test
+        run: cargo test --locked
+
+      - name: Build
+        run: cargo build --release --locked
+
+      - name: Check the version and read its notes
+        run: |
+          $version = $env:GITHUB_REF_NAME.TrimStart('v')
+          $program = (Get-Item target/release/voltray.exe).VersionInfo.ProductVersion
+          $package = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages[0].version
+          if ($program -ne $version -or $package -ne $version) {
+            throw "Tag $version, voltray.rc $program and Cargo.toml $package do not agree"
+          }
+          $pattern = '(?ms)^## ' + [regex]::Escape($version) + '\s*?$(.*?)(?=^## |\z)'
+          $notes = [regex]::Match((Get-Content CHANGELOG.md -Raw), $pattern).Groups[1].Value.Trim()
+          if (-not $notes) { throw "CHANGELOG.md has no section for $version" }
+          Set-Content notes.md $notes
+
+      - name: Package
+        run: |
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q installer\voltray.iss
+          if ($LASTEXITCODE) { throw "Inno Setup failed" }
+          $hash = (Get-FileHash target/installer/VoltraySetup.exe).Hash.ToLower()
+          Set-Content target/installer/VoltraySetup.exe.sha256 "$hash  VoltraySetup.exe"
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create $env:GITHUB_REF_NAME target/installer/VoltraySetup.exe target/installer/VoltraySetup.exe.sha256 --title "Voltray $env:GITHUB_REF_NAME" --notes-file notes.md

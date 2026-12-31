@@ -142,7 +142,7 @@ mod tests {
         assert_eq!(classify(Some(0x240404), "WH-ULT900N"), Kind::Headphones);
         assert_eq!(classify(Some(0x002508), "Wireless Controller"), Kind::Gamepad);
         assert_eq!(classify(Some(0x002580), "M720"), Kind::Mouse);
-        assert_eq!(classify(None, "iPhone de Diego"), Kind::Phone);
+        assert_eq!(classify(None, "iPhone de Ana"), Kind::Phone);
         assert_eq!(classify(None, "Unknown"), Kind::Other);
     }
 }

@@ -1,74 +1,109 @@
-<img src="assets/voltray.svg" width="72" alt="">
+<div align="center">
+
+<img src="assets/voltray.svg" width="96" alt="">
 
 # Voltray
 
-A lightweight Windows 11 tray app that shows the battery level of your wireless devices, along with system load, network and audio controls.
+**The battery of all your wireless devices, and the state of your PC, one click away in the Windows tray.**
 
-Click the tray icon to open the panel. Click a device to rename it, change its icon, reorder it, hide it or pin it to the tray. Right-click the tray icon to refresh, open settings or quit.
+[**Download for Windows**](../../releases/latest/download/VoltraySetup.exe) · [All versions](../../releases) · [Español](README.es.md)
 
-The tray icon shows the most urgent fact: a high temperature, then a low battery, then a bolt while something charges, then the device you chose, or just the logo.
+</div>
+
+![Voltray: summary, devices, system and audio tabs](docs/images/panel-en.png)
 
 ## Install
 
-Run `VoltraySetup.exe`. It installs for the current user, without administrator rights, in English or Spanish. It needs 64-bit Windows 10 (1809) or later; the look is made for Windows 11. The installer is not signed, so Windows may show a warning the first time.
+1. Download [`VoltraySetup.exe`](../../releases/latest/download/VoltraySetup.exe).
+2. Open it and follow the steps. It does not ask for administrator rights.
+3. Click the Voltray icon next to the clock. If you do not see it, look behind the **^** arrow and drag it to the taskbar.
 
-Uninstall it from Windows settings. That also removes the CPU temperature service and its driver, and keeps your settings in `%APPDATA%\voltray`.
+> [!NOTE]
+> The installer is not signed yet, so Windows may show **"Windows protected your PC"**. Choose **More info → Run anyway**.
 
-## Panel
+**Requires** 64-bit Windows 11, or Windows 10 version 1809 or later. Windows 10 is not tested yet.
 
-- **Summary**: batteries, processor, graphics, memory, network and volume. Choose the sections in settings.
-- **Devices**: connection and time left for each device. The estimate appears after the level has dropped (or risen) two steps.
-- **System**: the last minute of load, the busiest programs and free disk space.
-- **Audio**: output device, volume of each app and a system-wide microphone mute.
+## Update
 
-Alerts for low battery and high temperature can be postponed or muted until midnight. They wait while a full-screen program is running.
+Download the [latest version](../../releases/latest) and open it. It replaces the previous one and keeps your settings.
 
+To hear about new versions, use **Watch → Custom → Releases** at the top of this page. Voltray does not update itself.
 
-### Processor temperature
+## What it does
 
-Windows does not give it to normal programs, so it is off until you turn on "CPU temperature" in settings. Voltray then downloads [PawnIO](https://pawnio.eu) 2.2.0, a signed open-source driver, checks its hash and asks for permission once. A small service, `VoltraySensor`, reads the temperature; the panel stays without privileges. Turning the option off removes the service, and the driver if Voltray installed it.
+| Tab | What you see |
+| --- | --- |
+| **Summary** | Batteries, processor, graphics, memory, network and volume. You choose the sections. |
+| **Devices** | Level, connection and estimated time left for each device. |
+| **System** | The last minute of activity, the programs that use the most and free disk space. |
+| **Audio** | Output device, volume of each app and a microphone mute for the whole system. |
 
-It is made for AMD Ryzen and Intel Core processors, but only tested on a Ryzen 5 5600X. Some anti-cheat programs, such as FACEIT, may block the driver.
+- **Useful tray icon.** It shows a battery level, and changes when something needs attention: high temperature, low battery or charging.
+- **Alerts that wait.** Low battery and high temperature alerts do not cover full-screen games. You can postpone them or mute them for the day.
+- **Yours.** Light and dark themes, six accent colors, two layouts, and your own names, icons and order for devices.
+- **Light.** About 3 MB of memory at start, 15 MB with the panel open and 7 MB after closing it.
+
+<img src="docs/images/alerts-en.png" width="460" alt="Low battery and high temperature alerts">
 
 ## Supported devices
 
-| Source | Devices | Tested on hardware |
+| Devices | Connection | Tested with |
 | --- | --- | --- |
-| Windows Bluetooth | Any device whose battery Windows knows, classic or low energy, such as Sony headphones and phones | iPhone |
-| Logitech HID++ 2.0 | Mice, keyboards and headsets over a receiver, cable or Bluetooth | PRO X Wireless |
-| HyperX dongle | Cloud Flight S | Cloud Flight S |
-| Sony HID | DualSense and DualSense Edge over USB or Bluetooth | DualSense, while charging |
-| Apple broadcasts | AirPods and Beats: each bud and the case, in 10% steps | No |
+| Logitech mice, keyboards and headsets (HID++ 2.0) | Receiver, cable or Bluetooth | PRO X Wireless |
+| HyperX Cloud Flight S | USB receiver | Cloud Flight S |
+| PlayStation DualSense and DualSense Edge | Cable or Bluetooth | DualSense, by cable |
+| Phones, headphones and others whose battery Windows shows | Bluetooth | iPhone |
+| AirPods and Beats, with each earbud and the case | Bluetooth | Not tested yet |
 
-AirPods broadcasts are anonymous, so any AirPods very close to the PC are shown. The case only reports while its lid is open or a bud is inside.
+Is yours missing or wrong? [Open an issue](../../issues) with its exact model and how you connect it.
 
-A device that stops answering keeps its last level for 15 minutes, then shows as offline.
+## CPU temperature (optional)
 
-## Settings
+It is off by default, because Windows only gives this reading to system drivers. To turn it on, go to **Settings → CPU temperature**. Windows asks for permission once.
 
-The interface is in English or Spanish and follows the Windows language unless you choose one. Most options are in the panel. They are saved to `%APPDATA%\voltray\config.toml`, where `accent` also takes any `"#rrggbb"` color. Restart the app after editing the file. Known devices and what was learned about their batteries are in `devices.toml`, in the same folder.
+| | |
+| --- | --- |
+| **What it installs** | [PawnIO](https://pawnio.eu), a signed open-source driver, and a small service that only reads the temperature |
+| **Processors** | AMD Ryzen (tested) and Intel Core (not tested yet) |
+| **How to remove it** | Turn the option off, or uninstall Voltray |
 
-## Command line
+> [!WARNING]
+> Some anti-cheat programs may block this driver. FACEIT is reported to do so. If you play competitively, check their rules before turning it on. Everything else in Voltray works without it.
 
-- `voltray --demo` runs with sample devices and saves nothing.
-- `voltray --render <folder>` (debug builds) draws every screen to image files without opening a window.
-- `voltray --probe` prints the current readings. Pipe the output, for example `voltray --probe | more`.
+## Common questions
 
-## Build
+<details>
+<summary><b>My device does not appear</b></summary>
 
-Needs Rust and, for the GNU toolchain, MinGW-w64 on `PATH` (for `windres` and `dlltool`).
+Turn it on, wait a few seconds and press refresh at the top of the panel. For a Bluetooth device, check that Windows itself shows its battery in **Settings → Bluetooth & devices**. AirPods only report while they are in use or their case is open.
+</details>
 
-```
-cargo test
-cargo build --release
-```
+<details>
+<summary><b>It says "Measuring" instead of the time left</b></summary>
 
-`target\release\voltray.exe` is self-contained. To package it, install [Inno Setup 6](https://jrsoftware.org/isinfo.php) and run `iscc installer\voltray.iss`, which writes `target\installer\VoltraySetup.exe`. For a new version, change the number in `Cargo.toml` and `assets/voltray.rc`.
+Voltray learns from your own use. The estimate appears after the battery level has changed a couple of times.
+</details>
 
-## Adding a language
+<details>
+<summary><b>I see AirPods that are not mine</b></summary>
 
-Add a `Text` value and a `Language` variant in `src/i18n.rs`, then list it in `settings` in `src/ui/panel.rs`.
+AirPods announce their battery without saying whose they are, so a pair very close to your PC can appear. Click it and choose **Hide**.
+</details>
 
-## Adding a device
+<details>
+<summary><b>Does it send my data anywhere?</b></summary>
 
-Add a module under `src/sources` that returns `Reading`s and call it from `poll` in `src/sources/mod.rs`.
+No. There are no accounts, statistics or ads. Voltray uses the internet for two things: a ping to `1.1.1.1` while the network section is on screen, and the PawnIO download if you turn on the CPU temperature.
+</details>
+
+<details>
+<summary><b>How do I uninstall it?</b></summary>
+
+In **Windows Settings → Apps → Installed apps → Voltray**. This also removes the temperature service, and the driver if Voltray installed it. Your settings stay in `%APPDATA%\voltray`; delete that folder if you do not want them.
+</details>
+
+## For developers
+
+Voltray is written in Rust, with no web engine. [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) explains how to build it, add a device or a language, and publish a version. Changes are listed in the [changelog](CHANGELOG.md).
+
+Voltray is an independent project, not affiliated with the brands mentioned here.

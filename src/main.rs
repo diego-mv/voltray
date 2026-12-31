@@ -19,7 +19,12 @@ fn main() {
         Some("--sensor-enable") => finish(sensor::enable()),
         Some("--sensor-remove") => finish(sensor::remove()),
         #[cfg(debug_assertions)]
-        Some("--render") => ui::render(std::env::args().nth(2).unwrap_or_default().as_ref()),
+        Some("--render") => {
+            let args: Vec<String> = std::env::args().skip(2).collect();
+            let spanish = args.get(1).is_some_and(|l| l == "es");
+            let language = if spanish { i18n::Language::Spanish } else { i18n::Language::English };
+            ui::render(args.first().map_or("", String::as_str).as_ref(), language);
+        }
         Some("--demo") => _ = ui::run(demo::poll, config::Config { ephemeral: true, ..Default::default() }),
         _ => _ = ui::run(sources::poll, config::Config::load()),
     }

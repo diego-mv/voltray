@@ -1,5 +1,5 @@
 //! Draws every screen to bitmap files with sample data, without opening a window.
-//! Debug builds only: `voltray --render <folder>`.
+//! Debug builds only: `voltray --render <folder> [es]`.
 
 use super::canvas::Canvas;
 use super::cards::{self, Card, Subject};
@@ -17,11 +17,11 @@ use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::UI::WindowsAndMessaging::{DI_NORMAL, DrawIconEx};
 use windows::core::Result;
 
-pub fn render(folder: &Path) {
+pub fn render(folder: &Path, language: Language) {
     _ = std::fs::create_dir_all(folder);
-    let config = Config { language: Language::Spanish, accent: "blue".into(), ..Config::default() };
+    let config = Config { language, accent: "blue".into(), ..Config::default() };
     let store = store();
-    let list = Config { layout: Layout::List, compact: true, language: Language::English, ..config.clone() };
+    let list = Config { layout: Layout::List, compact: true, ..config.clone() };
     let light = Config { layout: Layout::List, ..config.clone() };
     let shots = [
         ("1-summary", View::Summary, &config, true),
@@ -30,14 +30,14 @@ pub fn render(folder: &Path) {
         ("4-audio", View::Audio, &config, true),
         ("5-settings", View::Settings, &config, true),
         ("6-light", View::Summary, &light, false),
-        ("7-list-en", View::Summary, &list, true),
+        ("7-list", View::Summary, &list, true),
         ("8-settings-light", View::Settings, &list, false),
         ("8b-settings-end", View::Settings, &config, true),
     ];
     for (name, view, config, dark) in shots {
         let devices = config.arrange(&store.devices);
         let height = if view == View::Summary { panel::summary_height(config, &devices) } else { panel::TALL };
-        let live = snapshot();
+        let live = snapshot(language);
         let history = history();
         let scene = Scene {
             view,
@@ -48,7 +48,7 @@ pub fn render(folder: &Path) {
             live: &live,
             history: &history,
             hover: None,
-            focus: (name == "7-list-en").then_some(Action::Refresh),
+            focus: (name == "7-list").then_some(Action::Refresh),
             rename: None,
             polling: false,
             minutes_since_poll: Some(2),
@@ -75,7 +75,7 @@ pub fn render(folder: &Path) {
             subject: Subject::Heat(Chip::Gpu),
             icon: icons::HEAT,
             title: (t.alert_heat)(Chip::Gpu, 5, 87),
-            detail: (t.alert_heat_process)("Juego"),
+            detail: (t.alert_heat_process)("Game"),
         },
     ];
     let palette = Palette::new(true, theme::accent("blue", true), false);
@@ -184,7 +184,8 @@ fn history() -> Vec<panel::Sample> {
     (0..16).map(|i| (i as f32 / 15.0, [cpu[i] as f32, gpu[i] as f32, ram[i] as f32])).collect()
 }
 
-fn snapshot() -> Snapshot {
+fn snapshot(language: Language) -> Snapshot {
+    let name = |en: &'static str, es: &'static str| if language == Language::Spanish { es } else { en };
     const GB: f64 = (1u64 << 30) as f64;
     let gb = |v: f64| (v * GB) as u64;
     let process = |name: &str, cpu, memory| Process { name: name.into(), cpu, memory: gb(memory) };
@@ -207,12 +208,12 @@ fn snapshot() -> Snapshot {
         ],
         disks: vec![
             Disk { letter: 'C', label: "Windows".into(), free: gb(76.0), total: gb(931.0) },
-            Disk { letter: 'D', label: "Juegos".into(), free: gb(410.0), total: gb(931.0) },
+            Disk { letter: 'D', label: name("Games", "Juegos").into(), free: gb(410.0), total: gb(931.0) },
         ],
         audio: Some(Audio {
-            outputs: vec![output("HyperX Cloud Flight", true), output("Monitor", false), output("Parlantes", false)],
+            outputs: vec![output("HyperX Cloud Flight", true), output("Monitor", false), output(name("Speakers", "Parlantes"), false)],
             volume: 48,
-            apps: vec![app("Discord", 55), app("Google Chrome", 20), app("Juego", 70), app("Spotify", 35)],
+            apps: vec![app("Discord", 55), app("Google Chrome", 20), app(name("Game", "Juego"), 70), app("Spotify", 35)],
             microphone: Some(Microphone { muted: false, users: vec!["Discord".into()] }),
         }),
     }
