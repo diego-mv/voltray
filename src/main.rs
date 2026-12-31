@@ -3,6 +3,7 @@
 mod config;
 mod demo;
 mod domain;
+mod i18n;
 mod sources;
 mod system;
 mod ui;

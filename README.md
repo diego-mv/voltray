@@ -20,7 +20,7 @@ A device that stops answering keeps its last level for 15 minutes, then shows as
 
 ## Settings
 
-Most options are in the panel. They are saved to `%APPDATA%\voltray\config.toml`, where `accent` also takes any `"#rrggbb"` color. Restart the app after editing the file.
+The interface is in English or Spanish and follows the Windows language unless you choose one. Most options are in the panel. They are saved to `%APPDATA%\voltray\config.toml`, where `accent` also takes any `"#rrggbb"` color. Restart the app after editing the file.
 
 ## Command line
 
@@ -37,6 +37,10 @@ cargo build --release
 ```
 
 `target\release\voltray.exe` is self-contained: copy it to a permanent folder before turning on "Start with Windows".
+
+## Adding a language
+
+Add a `Text` value and a `Language` variant in `src/i18n.rs`, then list it in `settings` in `src/ui/panel.rs`.
 
 ## Adding a device
 

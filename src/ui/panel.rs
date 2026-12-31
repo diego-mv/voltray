@@ -3,6 +3,7 @@
 use super::canvas::{Align, Canvas, Color, Font, Rect, rgb};
 use crate::config::{Config, Layout, Theme, TrayStyle};
 use crate::domain::{Device, Kind, Reading};
+use crate::i18n::{Language, Text};
 use std::time::Instant;
 
 pub const WIDTH: f32 = 348.0;
@@ -28,6 +29,7 @@ pub enum Action {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Setting {
+    Language(Language),
     Theme(Theme),
     Accent(&'static str),
     Layout(Layout),
@@ -149,12 +151,13 @@ impl Scene<'_> {
 
     fn header(&self, c: &Canvas, hits: &mut Vec<Hit>) {
         let p = &self.palette;
+        let t = self.config.language.text();
         let mut x = PAD + 8.0;
         if self.view == View::Settings {
             self.icon_button(c, hits, Rect::new(PAD - 2.0, 10.0, 32.0, 32.0), "\u{e72b}", Action::Back);
             x = PAD + 38.0;
         }
-        let title = if self.view == View::Settings { "Settings" } else { "Devices" };
+        let title = if self.view == View::Settings { t.settings } else { t.devices };
         c.text(title, Rect::new(x, 10.0, 160.0, 32.0), 16.0, Font::Strong, Align::Left, p.text);
         if self.view == View::Devices {
             let right = WIDTH - PAD - 32.0;
@@ -181,10 +184,11 @@ impl Scene<'_> {
 
     fn empty(&self, c: &Canvas) {
         let p = &self.palette;
+        let t = self.config.language.text();
         let (title, detail) = if self.polling {
-            ("Looking for devices", "This takes a few seconds")
+            (t.searching, t.searching_detail)
         } else {
-            ("No batteries found", "Turn on a wireless device and refresh")
+            (t.none_found, t.none_found_detail)
         };
         c.text(title, Rect::new(PAD, HEADER + 26.0, WIDTH - 2.0 * PAD, 24.0), 14.0, Font::Strong, Align::Center, p.text);
         c.text(detail, Rect::new(PAD, HEADER + 50.0, WIDTH - 2.0 * PAD, 20.0), 12.0, Font::Text, Align::Center, p.dim);
@@ -226,7 +230,7 @@ impl Scene<'_> {
             let x = r.x + 24.0 + radius * 2.0;
             let right = 62.0;
             let w = r.x + r.w - right - x - 8.0;
-            let detail = detail(d);
+            let detail = detail(d, self.config.language.text());
             let name_y = if detail.is_empty() { cy - 10.0 } else { cy - 19.0 };
             self.name(c, &d.reading, Rect::new(x, name_y, w, 20.0), 14.0, Align::Left);
             c.text(&detail, Rect::new(x, cy + 1.0, w, 17.0), 12.0, Font::Text, Align::Left, p.dim);
@@ -365,41 +369,56 @@ fn settings(c: &Config, autostart: bool) -> Vec<(&'static str, Control)> {
     fn choice<T: PartialEq + Copy>(now: T, options: &[(&'static str, T)], make: fn(T) -> Setting) -> Control {
         Choice(options.iter().map(|(t, v)| (*t, *v == now, make(*v))).collect())
     }
+    let t = c.language.text();
     let mut out = vec![
-        ("Theme", choice(c.theme, &[("System", Theme::System), ("Light", Theme::Light), ("Dark", Theme::Dark)], Setting::Theme)),
-        ("Accent", Swatches),
-        ("Layout", choice(c.layout, &[("List", Layout::List), ("Tiles", Layout::Tiles)], Setting::Layout)),
-        ("Density", choice(c.compact, &[("Comfortable", false), ("Compact", true)], Setting::Compact)),
-        ("Transparency", Toggle(c.transparency, Setting::Transparency(!c.transparency))),
+        // Languages are listed by their own name, so the switch is readable from either one.
         (
-            "Tray icon",
+            t.language,
+            choice(
+                c.language,
+                &[(t.system, Language::System), ("English", Language::English), ("Español", Language::Spanish)],
+                Setting::Language,
+            ),
+        ),
+        (t.theme, choice(c.theme, &[(t.system, Theme::System), (t.light, Theme::Light), (t.dark, Theme::Dark)], Setting::Theme)),
+        (t.accent, Swatches),
+        (t.layout, choice(c.layout, &[(t.list, Layout::List), (t.tiles, Layout::Tiles)], Setting::Layout)),
+        (t.density, choice(c.compact, &[(t.comfortable, false), (t.compact, true)], Setting::Compact)),
+        (t.transparency, Toggle(c.transparency, Setting::Transparency(!c.transparency))),
+        (
+            t.tray_icon,
             choice(
                 c.tray_style,
-                &[("Ring", TrayStyle::Ring), ("Number", TrayStyle::Number), ("Battery", TrayStyle::Battery)],
+                &[(t.ring, TrayStyle::Ring), (t.number, TrayStyle::Number), (t.battery, TrayStyle::Battery)],
                 Setting::TrayStyle,
             ),
         ),
-        ("Low battery alert", choice(c.alert_at, &[("Off", 0), ("10%", 10), ("20%", 20), ("30%", 30)], Setting::AlertAt)),
-        ("Check every", choice(c.refresh_minutes, &[("1 min", 1), ("5 min", 5), ("15 min", 15)], Setting::RefreshMinutes)),
-        ("Show offline devices", Toggle(c.show_offline, Setting::ShowOffline(!c.show_offline))),
-        ("Start with Windows", Toggle(autostart, Setting::Autostart(!autostart))),
+        (t.low_alert, choice(c.alert_at, &[(t.off, 0), ("10%", 10), ("20%", 20), ("30%", 30)], Setting::AlertAt)),
+        (t.check_every, choice(c.refresh_minutes, &[("1 min", 1), ("5 min", 5), ("15 min", 15)], Setting::RefreshMinutes)),
+        (t.show_offline, Toggle(c.show_offline, Setting::ShowOffline(!c.show_offline))),
+        (t.autostart, Toggle(autostart, Setting::Autostart(!autostart))),
     ];
     if c.devices.values().any(|p| p.hidden) {
-        out.push(("Hidden devices", Button("Show all", Setting::UnhideAll)));
+        out.push((t.hidden_devices, Button(t.show_all, Setting::UnhideAll)));
     }
     out
 }
 
-fn detail(d: &Device) -> String {
+fn detail(d: &Device, t: &Text) -> String {
     if !d.online {
         let minutes = Instant::now().duration_since(d.seen).as_secs() / 60;
-        return if minutes < 60 { format!("Last seen {minutes} min ago") } else { format!("Last seen {} h ago", minutes / 60) };
+        return if minutes < 60 { (t.last_seen_minutes)(minutes) } else { (t.last_seen_hours)(minutes / 60) };
     }
     if !d.reading.parts.is_empty() {
-        let part = |p: &crate::domain::Part| format!("{} {}%{}", p.label, p.level, if p.charging { "+" } else { "" });
+        let label = |l| match l {
+            "L" => t.left,
+            "R" => t.right,
+            _ => t.case,
+        };
+        let part = |p: &crate::domain::Part| format!("{} {}%{}", label(p.label), p.level, if p.charging { "+" } else { "" });
         return d.reading.parts.iter().map(part).collect::<Vec<_>>().join("   ");
     }
-    if d.reading.charging { "Charging".into() } else { String::new() }
+    if d.reading.charging { t.charging.into() } else { String::new() }
 }
 
 fn kind_glyph(kind: Kind) -> &'static str {

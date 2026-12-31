@@ -6,6 +6,7 @@ mod tray;
 
 use crate::config::{Config, Theme};
 use crate::domain::{Kind, Reading, Store};
+use crate::i18n::Text;
 use crate::system;
 use canvas::Canvas;
 use panel::{Action, Hit, Palette, Scene, Setting, View};
@@ -192,7 +193,8 @@ impl App {
                 continue;
             }
             let name = prefs.and_then(|p| p.name.clone()).unwrap_or(r.name);
-            self.tray.notify("Low battery", &format!("{name} is at {}%", r.level));
+            let t = self.config.language.text();
+            self.tray.notify(t.low_battery, &(t.low_battery_detail)(&name, r.level));
         }
     }
 
@@ -325,6 +327,7 @@ impl App {
     fn set(&mut self, setting: Setting) {
         let c = &mut self.config;
         match setting {
+            Setting::Language(v) => c.language = v,
             Setting::Theme(v) => c.theme = v,
             Setting::Accent(v) => c.accent = v.into(),
             Setting::Layout(v) => c.layout = v,
@@ -454,31 +457,33 @@ fn act(hwnd: HWND, action: Action) {
     }
 }
 
-const ICONS: [(Kind, &str); 7] = [
-    (Kind::Mouse, "Mouse"),
-    (Kind::Keyboard, "Keyboard"),
-    (Kind::Headphones, "Headphones"),
-    (Kind::Earbuds, "Earbuds"),
-    (Kind::Gamepad, "Gamepad"),
-    (Kind::Phone, "Phone"),
-    (Kind::Other, "Generic"),
+type Label = fn(&Text) -> &'static str;
+
+const ICONS: [(Kind, Label); 7] = [
+    (Kind::Mouse, |t| t.mouse),
+    (Kind::Keyboard, |t| t.keyboard),
+    (Kind::Headphones, |t| t.headphones),
+    (Kind::Earbuds, |t| t.earbuds),
+    (Kind::Gamepad, |t| t.gamepad),
+    (Kind::Phone, |t| t.phone),
+    (Kind::Other, |t| t.generic),
 ];
 
 fn device_menu(hwnd: HWND, id: &str) {
-    let Some(pinned) = with(|a| a.config.tray_device.as_deref() == Some(id)) else { return };
+    let Some((pinned, t)) = with(|a| (a.config.tray_device.as_deref() == Some(id), a.config.language.text())) else { return };
     let choice = unsafe {
         let (Ok(menu), Ok(icons)) = (CreatePopupMenu(), CreatePopupMenu()) else { return };
         for (i, (_, label)) in ICONS.iter().enumerate() {
-            _ = AppendMenuW(icons, MF_STRING, 100 + i, &HSTRING::from(*label));
+            _ = AppendMenuW(icons, MF_STRING, 100 + i, &HSTRING::from(label(t)));
         }
-        _ = AppendMenuW(menu, MF_STRING, 1, w!("Rename"));
-        _ = AppendMenuW(menu, MF_POPUP, icons.0 as usize, w!("Icon"));
-        _ = AppendMenuW(menu, if pinned { MF_STRING | MF_CHECKED } else { MF_STRING }, 2, w!("Always show in tray"));
+        _ = AppendMenuW(menu, MF_STRING, 1, &HSTRING::from(t.rename));
+        _ = AppendMenuW(menu, MF_POPUP, icons.0 as usize, &HSTRING::from(t.icon));
+        _ = AppendMenuW(menu, if pinned { MF_STRING | MF_CHECKED } else { MF_STRING }, 2, &HSTRING::from(t.pin));
         _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-        _ = AppendMenuW(menu, MF_STRING, 3, w!("Move up"));
-        _ = AppendMenuW(menu, MF_STRING, 4, w!("Move down"));
+        _ = AppendMenuW(menu, MF_STRING, 3, &HSTRING::from(t.move_up));
+        _ = AppendMenuW(menu, MF_STRING, 4, &HSTRING::from(t.move_down));
         _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-        _ = AppendMenuW(menu, MF_STRING, 5, w!("Hide"));
+        _ = AppendMenuW(menu, MF_STRING, 5, &HSTRING::from(t.hide));
         track(hwnd, menu)
     };
     with(|a| {
@@ -505,13 +510,14 @@ fn device_menu(hwnd: HWND, id: &str) {
 }
 
 fn tray_menu(hwnd: HWND) {
+    let Some(t) = with(|a| a.config.language.text()) else { return };
     let choice = unsafe {
         let Ok(menu) = CreatePopupMenu() else { return };
-        _ = AppendMenuW(menu, MF_STRING, 1, w!("Open"));
-        _ = AppendMenuW(menu, MF_STRING, 2, w!("Refresh"));
-        _ = AppendMenuW(menu, MF_STRING, 3, w!("Settings"));
+        _ = AppendMenuW(menu, MF_STRING, 1, &HSTRING::from(t.open));
+        _ = AppendMenuW(menu, MF_STRING, 2, &HSTRING::from(t.refresh));
+        _ = AppendMenuW(menu, MF_STRING, 3, &HSTRING::from(t.settings));
         _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-        _ = AppendMenuW(menu, MF_STRING, 4, w!("Quit"));
+        _ = AppendMenuW(menu, MF_STRING, 4, &HSTRING::from(t.quit));
         // Without the foreground the menu would not close when clicking elsewhere.
         _ = SetForegroundWindow(hwnd);
         track(hwnd, menu)

@@ -1,6 +1,7 @@
 //! User preferences, stored as TOML in %APPDATA%\voltray\config.toml.
 
 use crate::domain::{Device, Kind};
+use crate::i18n::Language;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -34,6 +35,7 @@ pub enum TrayStyle {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
+    pub language: Language,
     pub theme: Theme,
     /// "system" or a "#rrggbb" color.
     pub accent: String,
@@ -66,6 +68,7 @@ pub struct DevicePrefs {
 impl Default for Config {
     fn default() -> Self {
         Config {
+            language: Language::System,
             theme: Theme::System,
             accent: "system".into(),
             layout: Layout::List,
