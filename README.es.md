@@ -106,4 +106,6 @@ En **Configuración de Windows → Aplicaciones → Aplicaciones instaladas → 
 
 Voltray está escrito en Rust, sin motor web. [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) (en inglés) explica cómo compilarlo, agregar un dispositivo o un idioma, y publicar una versión. Los cambios están en el [historial](CHANGELOG.md).
 
+[Licencia MIT](LICENSE). Los módulos de temperatura del CPU en `assets/pawnio` son de PawnIO, con licencia LGPL 2.1.
+
 Voltray es un proyecto independiente, sin relación con las marcas mencionadas.

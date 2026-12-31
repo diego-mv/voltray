@@ -106,4 +106,6 @@ In **Windows Settings → Apps → Installed apps → Voltray**. This also remov
 
 Voltray is written in Rust, with no web engine. [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) explains how to build it, add a device or a language, and publish a version. Changes are listed in the [changelog](CHANGELOG.md).
 
+[MIT license](LICENSE). The CPU temperature modules in `assets/pawnio` are from PawnIO, under the LGPL 2.1.
+
 Voltray is an independent project, not affiliated with the brands mentioned here.
