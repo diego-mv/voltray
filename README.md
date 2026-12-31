@@ -4,7 +4,7 @@ A lightweight Windows 11 tray app that shows the battery level of your wireless 
 
 Click the tray icon to open the panel. Click a device to rename it, change its icon, reorder it, hide it or pin it to the tray. Right-click the tray icon to refresh, open settings or quit.
 
-The tray icon shows the most urgent fact: a hot graphics card, then a low battery, then a bolt while something charges, then the device you chose.
+The tray icon shows the most urgent fact: a high temperature, then a low battery, then a bolt while something charges, then the device you chose.
 
 ## Panel
 
@@ -13,9 +13,14 @@ The tray icon shows the most urgent fact: a hot graphics card, then a low batter
 - **System**: the last minute of load, the busiest programs and free disk space.
 - **Audio**: output device, volume of each app and a system-wide microphone mute.
 
-Alerts for low battery and high graphics temperature can be postponed or muted until midnight. They wait while a full-screen program is running.
+Alerts for low battery and high temperature can be postponed or muted until midnight. They wait while a full-screen program is running.
 
-Processor temperature is not shown: Windows does not offer it to normal programs.
+
+### Processor temperature
+
+Windows does not give it to normal programs, so it is off until you turn on "CPU temperature" in settings. Voltray then downloads [PawnIO](https://pawnio.eu) 2.2.0, a signed open-source driver, checks its hash and asks for permission once. A small service, `VoltraySensor`, reads the temperature; the panel stays without privileges. Turning the option off removes the service, and the driver if Voltray installed it.
+
+It is made for AMD Ryzen and Intel Core processors, but only tested on a Ryzen 5 5600X. Some anti-cheat programs, such as FACEIT, may block the driver.
 
 ## Supported devices
 

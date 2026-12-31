@@ -3,14 +3,14 @@
 use super::canvas::{Align, Canvas, Rect, Weight};
 use super::panel::WIDTH;
 use super::theme::Palette;
-use crate::i18n::Text;
+use crate::i18n::{Chip, Text};
 
 const CARD: f32 = 124.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Subject {
     Device(String),
-    Heat,
+    Heat(Chip),
 }
 
 pub struct Card {
@@ -50,7 +50,7 @@ pub fn draw(c: &Canvas, cards: &[Card], p: &Palette, t: &Text, hover: Option<Pic
         c.text(&card.detail, Rect { y: r.y + 22.0, ..text }, 14.0, Weight::Normal, Align::Left, p.muted);
         let first = match card.subject {
             Subject::Device(_) => (t.remind, Answer::Remind),
-            Subject::Heat => (t.see_system, Answer::SeeSystem),
+            Subject::Heat(_) => (t.see_system, Answer::SeeSystem),
         };
         let w = (r.w - 8.0) / 2.0;
         for (n, (label, answer)) in [first, (t.mute_today, Answer::MuteToday)].into_iter().enumerate() {

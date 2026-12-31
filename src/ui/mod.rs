@@ -11,9 +11,9 @@ mod tray;
 
 use crate::config::{Config, Theme, TrayStyle};
 use crate::domain::{Device, HEAT_MINUTES, Heat, Kind, Reading, Store, now};
-use crate::i18n::Text;
+use crate::i18n::{Chip, Text};
 use crate::monitor::{self, Command, Need, Snapshot};
-use crate::system;
+use crate::{sensor, system};
 use canvas::Canvas;
 use cards::{Answer, Card, Pick, Subject};
 use panel::{Action, Drawn, Module, Scene, Setting, Slider, View};
@@ -42,6 +42,8 @@ const ALERT_CLASS: PCWSTR = w!("VoltrayAlert");
 const READINGS: u32 = WM_APP + 2;
 const OPEN: u32 = WM_APP + 3;
 const SNAPSHOT: u32 = WM_APP + 4;
+/// The sensor was set up or removed. The exit code comes in the message.
+const SENSOR: u32 = WM_APP + 5;
 const TIMER_REVEAL: usize = 1;
 const TIMER_REFRESH: usize = 2;
 /// Alerts held back while a full-screen program runs.
@@ -70,8 +72,10 @@ struct App {
 
     live: Snapshot,
     history: VecDeque<(Instant, [f32; 3])>,
-    heat: Heat,
-    hot: bool,
+    /// Processor and graphics.
+    heat: [Heat; 2],
+    /// Highest temperature over the limit.
+    hot: Option<f32>,
 
     cards: Vec<Card>,
     card_hits: Vec<(canvas::Rect, Pick)>,
@@ -90,6 +94,8 @@ struct App {
     opened: Instant,
     closed: Instant,
     autostart: bool,
+    sensor: bool,
+    sensor_busy: bool,
 }
 
 thread_local! {
@@ -157,8 +163,8 @@ pub fn run(poll: fn() -> Vec<Reading>, config: Config) -> Result<()> {
             last_poll: None,
             live: Snapshot::default(),
             history: VecDeque::new(),
-            heat: Heat::default(),
-            hot: false,
+            heat: Default::default(),
+            hot: None,
             cards: vec![],
             card_hits: vec![],
             card_hover: None,
@@ -175,6 +181,8 @@ pub fn run(poll: fn() -> Vec<Reading>, config: Config) -> Result<()> {
             opened: start,
             closed: start,
             autostart: false,
+            sensor: false,
+            sensor_busy: false,
         };
         APP.with(|a| *a.borrow_mut() = Some(app));
         with(App::update_tray);
@@ -254,7 +262,7 @@ impl App {
             live: self.shown,
             net: summary && on.network,
             // While hot, to name the culprit in the alert.
-            processes: self.shown && view == View::System || self.hot,
+            processes: self.shown && view == View::System || self.hot.is_some(),
             disks: self.shown && view == View::System,
             audio: self.shown && view == View::Audio || summary && on.audio,
         };
@@ -294,7 +302,8 @@ impl App {
 
     fn observe(&mut self, snapshot: Snapshot) {
         let load = &snapshot.load;
-        let temperature = load.gpu.as_ref().and_then(|g| g.temperature);
+        let temperatures =
+            [(Chip::Cpu, load.cpu_temperature), (Chip::Gpu, load.gpu.as_ref().and_then(|g| g.temperature))];
         let ram = load.ram_used as f32 * 100.0 / load.ram_total.max(1) as f32;
         // The first processor sample has nothing to compare with and reads 0.
         if !self.history.is_empty() || load.cpu > 0.0 {
@@ -315,33 +324,37 @@ impl App {
             disks: if snapshot.disks.is_empty() { std::mem::take(&mut self.live.disks) } else { snapshot.disks },
             audio: audio.or(self.live.audio.take()),
         };
-        self.check_heat(temperature);
+        self.check_heat(temperatures);
         if self.shown {
             self.redraw();
         }
     }
 
-    fn check_heat(&mut self, temperature: Option<f32>) {
+    fn check_heat(&mut self, temperatures: [(Chip, Option<f32>); 2]) {
         let limit = self.config.heat_at;
-        let hot = limit > 0 && temperature.is_some_and(|t| t >= limit as f32);
-        if let Some(degrees) = temperature.filter(|_| limit > 0)
-            && self.heat.observe(degrees, limit, now())
-        {
+        let known = temperatures.into_iter().filter_map(|(chip, t)| Some((chip, t?))).filter(|_| limit > 0);
+        let mut hot = None;
+        for (chip, degrees) in known {
+            if degrees >= limit as f32 {
+                hot = Some(degrees.max(hot.unwrap_or(0.0)));
+            }
+            if !self.heat[chip as usize].observe(degrees, limit, now()) {
+                continue;
+            }
             let t = self.text();
             let detail = self
                 .live
                 .processes
                 .first()
                 .map_or(t.alert_heat_plain.to_string(), |p| (t.alert_heat_process)(&p.name));
-            let title = (t.alert_heat)(HEAT_MINUTES, degrees.round() as u32);
-            self.push_card(Card { subject: Subject::Heat, icon: icons::HEAT, title, detail });
+            let title = (t.alert_heat)(chip, HEAT_MINUTES, degrees.round() as u32);
+            self.push_card(Card { subject: Subject::Heat(chip), icon: icons::HEAT, title, detail });
         }
-        let changed = hot != self.hot;
-        self.hot = hot;
-        if changed {
+        let before = std::mem::replace(&mut self.hot, hot);
+        if before.is_some() != hot.is_some() {
             self.sync_need();
         }
-        if changed || hot {
+        if before != hot {
             self.update_tray();
         }
     }
@@ -359,9 +372,8 @@ impl App {
             TrayStyle::Battery => Face::Battery(d.reading.level),
         };
         let accent = theme::accent(&self.config.accent, dark);
-        let temperature = self.live.load.gpu.as_ref().and_then(|g| g.temperature).filter(|_| self.hot);
         // The most urgent fact wins.
-        let (face, fill) = if let Some(t) = temperature {
+        let (face, fill) = if let Some(t) = self.hot {
             (Face::Text(format!("{t:.0}°")), theme::warn(dark))
         } else if let Some(d) = low {
             (style(d), theme::warn(dark))
@@ -447,6 +459,7 @@ impl App {
             polling: self.polling,
             minutes_since_poll: self.last_poll.map(|t| t.elapsed().as_secs() / 60),
             autostart: self.autostart,
+            sensor: self.sensor,
             reveal: self.reveal(),
             scroll: self.scroll,
             height: h as f32 / scale,
@@ -487,7 +500,7 @@ impl App {
         let subject = self.cards.remove(index).subject;
         self.card_hover = None;
         let until = match answer {
-            Answer::Open if subject == Subject::Heat => return Some(View::System),
+            Answer::Open if matches!(subject, Subject::Heat(_)) => return Some(View::System),
             Answer::SeeSystem => return Some(View::System),
             Answer::Open => return Some(View::Devices),
             Answer::Remind => now() + 3600,
@@ -498,7 +511,7 @@ impl App {
                 self.store.snooze(&id, until);
                 self.config.save_devices(&self.store);
             }
-            Subject::Heat => self.heat.muted_until = until,
+            Subject::Heat(chip) => self.heat[chip as usize].muted_until = until,
         }
         None
     }
@@ -616,6 +629,8 @@ impl App {
                 system::set_autostart(v);
                 self.autostart = system::autostart();
             }
+            // Handled by `ask_sensor`: it needs a dialog and elevation.
+            Setting::CpuTemperature(_) => {}
             Setting::UnhideAll => c.devices.values_mut().for_each(|p| p.hidden = false),
         }
         // A toggle under the pointer now carries the opposite action.
@@ -662,6 +677,7 @@ fn open(hwnd: HWND, view: View) {
         a.show(view);
         a.opened = Instant::now();
         a.autostart = system::autostart();
+        a.sensor = sensor::installed();
         a.last_poll.is_none_or(|t| t.elapsed() > Duration::from_secs(20))
     });
     let mut cursor = POINT::default();
@@ -764,6 +780,7 @@ fn act(hwnd: HWND, action: Action) {
             fit(hwnd);
         }
         Action::Device(id) => device_menu(hwnd, &id),
+        Action::Set(Setting::CpuTemperature(enable)) => ask_sensor(hwnd, enable),
         Action::Set(setting) => {
             with(|a| a.set(setting));
             restyle(hwnd);
@@ -773,6 +790,42 @@ fn act(hwnd: HWND, action: Action) {
         Action::Slide(_) => {}
         Action::Output(id) => _ = with(|a| a.monitor.send(Command::Output(id))),
         Action::MuteMicrophone(mute) => _ = with(|a| a.monitor.send(Command::MuteMicrophone(mute))),
+    }
+}
+
+/// Explains the driver, then changes it from another thread while Windows asks for permission.
+fn ask_sensor(hwnd: HWND, enable: bool) {
+    let Some((t, false)) = with(|a| (a.text(), a.sensor_busy)) else { return };
+    let message = HSTRING::from(if enable { t.sensor_enable } else { t.sensor_remove });
+    let title = HSTRING::from(t.cpu_temperature);
+    let icon = if enable { MB_ICONWARNING } else { MB_ICONINFORMATION };
+    if unsafe { MessageBoxW(Some(hwnd), &message, &title, MB_OKCANCEL | icon) } != IDOK {
+        return;
+    }
+    with(|a| a.sensor_busy = true);
+    let target = hwnd.0 as isize;
+    std::thread::spawn(move || {
+        let code = sensor::setup(enable);
+        let (code, asked) = (code.unwrap_or(0), code.is_some());
+        unsafe { _ = PostMessageW(Some(HWND(target as _)), SENSOR, WPARAM(code as usize), LPARAM(asked as isize)) };
+    });
+}
+
+/// `accepted` is false when the person declined the permission.
+fn sensor_changed(hwnd: HWND, code: u32, accepted: bool) {
+    let t = with(|a| {
+        a.sensor_busy = false;
+        a.sensor = sensor::installed();
+        a.text()
+    });
+    if !accepted {
+        return;
+    }
+    if let (Some(t), true) = (t, code != 0) {
+        let (message, title) = (HSTRING::from((t.sensor_failed)(code)), HSTRING::from(t.cpu_temperature));
+        unsafe { MessageBoxW(Some(hwnd), &message, &title, MB_OK | MB_ICONERROR) };
+    } else {
+        open(hwnd, View::System);
     }
 }
 
@@ -925,6 +978,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             }
             show_pending();
         }
+        SENSOR => sensor_changed(hwnd, wparam.0 as u32, lparam.0 != 0),
         SNAPSHOT => {
             let snapshot = unsafe { Box::from_raw(lparam.0 as *mut Snapshot) };
             let before = with(|a| a.cards.len());

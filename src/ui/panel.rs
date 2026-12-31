@@ -69,6 +69,7 @@ pub enum Setting {
     Language(Language),
     ShowOffline(bool),
     Autostart(bool),
+    CpuTemperature(bool),
     UnhideAll,
 }
 
@@ -131,6 +132,7 @@ pub struct Scene<'a> {
     pub polling: bool,
     pub minutes_since_poll: Option<u64>,
     pub autostart: bool,
+    pub sensor: bool,
     /// Opening animation progress, 0 to 1.
     pub reveal: f32,
     pub scroll: f32,
@@ -420,10 +422,9 @@ impl Draw<'_> {
     fn performance(&mut self) {
         let (c, p, load) = (self.c, self.p, &self.s.live.load);
         let r = self.card(PERFORMANCE);
-        let mut cells = vec![("CPU", String::new(), percent(load.cpu), 0)];
+        let mut cells = vec![("CPU", degrees(load.cpu_temperature), percent(load.cpu), 0)];
         if let Some(gpu) = &load.gpu {
-            let side = gpu.temperature.map(|t| format!("{t:.0}°")).unwrap_or_default();
-            cells.push(("GPU", side, percent(gpu.load), 1));
+            cells.push(("GPU", degrees(gpu.temperature), percent(gpu.load), 1));
         }
         let used = load.ram_used as f32 * 100.0 / load.ram_total.max(1) as f32;
         cells.push(("RAM", percent(used), self.bytes(load.ram_used), 2));
@@ -627,7 +628,8 @@ impl Draw<'_> {
 
     fn system(&mut self) {
         let (t, load) = (self.t, &self.s.live.load);
-        self.stat(t.processor, &percent(load.cpu), "", 0);
+        let note = load.cpu_temperature.map(|c| format!("{c:.0} °C")).unwrap_or_default();
+        self.stat(t.processor, &percent(load.cpu), &note, 0);
         if let Some(gpu) = &load.gpu {
             let mut note = gpu.temperature.map(|c| format!("{c:.0} °C, ")).unwrap_or_default();
             note += &format!("{} VRAM", self.bytes(gpu.memory_used));
@@ -745,7 +747,7 @@ impl Draw<'_> {
 
     fn settings(&mut self) {
         let (c, p) = (self.c, self.p);
-        for (title, rows) in settings(self.s.config, self.t, self.s.autostart) {
+        for (title, rows) in settings(self.s.config, self.t, self.s.autostart, self.s.sensor) {
             c.text(title, Rect::new(PAD, self.y, INNER, 20.0), 14.0, Strong, Left, p.text);
             self.y += 26.0;
             let card = self.card(8.0 + 42.0 * rows.len() as f32);
@@ -844,7 +846,7 @@ enum Control {
 
 type Group = (&'static str, Vec<(&'static str, Control)>);
 
-fn settings(c: &Config, t: &'static Text, autostart: bool) -> Vec<Group> {
+fn settings(c: &Config, t: &'static Text, autostart: bool, sensor: bool) -> Vec<Group> {
     use Control::*;
     fn choice<T: PartialEq + Copy>(now: T, options: &[(&'static str, T)], make: fn(T) -> Setting) -> Control {
         Choice(options.iter().map(|(label, v)| (*label, *v == now, make(*v))).collect())
@@ -871,6 +873,7 @@ fn settings(c: &Config, t: &'static Text, autostart: bool) -> Vec<Group> {
         ),
         (t.show_offline, Toggle(c.show_offline, Setting::ShowOffline(!c.show_offline))),
         (t.autostart, Toggle(autostart, Setting::Autostart(!autostart))),
+        (t.cpu_temperature, Toggle(sensor, Setting::CpuTemperature(!sensor))),
     ];
     if c.devices.values().any(|p| p.hidden) {
         general.push((t.hidden_devices, Button(t.show_all, Setting::UnhideAll)));
@@ -907,6 +910,10 @@ fn settings(c: &Config, t: &'static Text, autostart: bool) -> Vec<Group> {
 }
 
 const GB: f64 = (1u64 << 30) as f64;
+
+fn degrees(v: Option<f32>) -> String {
+    v.map(|t| format!("{t:.0}°")).unwrap_or_default()
+}
 
 fn percent(v: f32) -> String {
     format!("{v:.0}%")

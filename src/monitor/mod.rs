@@ -22,6 +22,7 @@ pub struct Snapshot {
 pub struct Load {
     /// Percent.
     pub cpu: f32,
+    pub cpu_temperature: Option<f32>,
     pub ram_used: u64,
     pub ram_total: u64,
     pub gpu: Option<Gpu>,

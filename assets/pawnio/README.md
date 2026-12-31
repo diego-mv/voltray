@@ -1,0 +1,1 @@
+Signed modules from [PawnIO.Modules](https://github.com/namazso/PawnIO.Modules) 0.2.12, unmodified, under the LGPL 2.1 (`COPYING`). Their source is `AMDFamily17.p` and `IntelMSR.p` in that repository.

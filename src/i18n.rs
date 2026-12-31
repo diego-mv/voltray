@@ -3,6 +3,13 @@
 use serde::{Deserialize, Serialize};
 use windows::Win32::Globalization::GetUserDefaultUILanguage;
 
+/// What an over-temperature alert is about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Chip {
+    Cpu,
+    Gpu,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Language {
@@ -95,9 +102,13 @@ pub struct Text {
     pub alert_battery: fn(&str, u8) -> String,
     pub alert_battery_left: fn(&str) -> String,
     pub alert_battery_plain: &'static str,
-    pub alert_heat: fn(u64, u32) -> String,
+    pub alert_heat: fn(Chip, u64, u32) -> String,
     pub alert_heat_process: fn(&str) -> String,
     pub alert_heat_plain: &'static str,
+    pub cpu_temperature: &'static str,
+    pub sensor_enable: &'static str,
+    pub sensor_remove: &'static str,
+    pub sensor_failed: fn(u32) -> String,
     pub remind: &'static str,
     pub mute_today: &'static str,
     pub see_system: &'static str,
@@ -211,9 +222,22 @@ static ENGLISH: Text = Text {
     alert_battery: |n, l| format!("{n} at {l}%"),
     alert_battery_left: |t| format!("About {t} left. Charge it before your next game."),
     alert_battery_plain: "Charge it before your next game.",
-    alert_heat: |m, t| format!("The GPU has been at {t} °C for {m} min"),
+    alert_heat: |c, m, t| format!("The {} has been at {t} °C for {m} min", if c == Chip::Cpu { "CPU" } else { "GPU" }),
     alert_heat_process: |p| format!("The process with the most load is {p}."),
     alert_heat_plain: "Check that nothing blocks the fans.",
+    cpu_temperature: "CPU temperature",
+    sensor_enable: "Only a system driver can read the CPU temperature. Voltray will download PawnIO, a signed open-source driver, and install it with a small service. Windows will ask for permission.\n\nSome anti-cheat programs, such as FACEIT, may block this driver. If you play competitively, check their rules first.\n\nYou can remove it here at any time.",
+    sensor_remove: "This removes the temperature service, and the PawnIO driver if Voltray installed it. Windows will ask for permission.",
+    sensor_failed: |code| {
+        let step = match code {
+            2 => "The driver could not be downloaded. Check your connection.",
+            3 => "The download is not the expected file, so it was not installed.",
+            4 => "The driver installer reported an error.",
+            5 => "The service could not be started.",
+            _ => "Voltray could not write to Program Files.",
+        };
+        format!("The change was not completed. {step}")
+    },
     remind: "Remind me in 1 h",
     mute_today: "Mute today",
     see_system: "View system",
@@ -336,9 +360,22 @@ static SPANISH: Text = Text {
     alert_battery: |n, l| format!("{n} al {l}%"),
     alert_battery_left: |t| format!("{} {}. Cárgalo antes de tu próxima partida.", queda(t), unos(t)),
     alert_battery_plain: "Cárgalo antes de tu próxima partida.",
-    alert_heat: |m, t| format!("La GPU lleva {m} min a {t} °C"),
+    alert_heat: |c, m, t| format!("{} lleva {m} min a {t} °C", if c == Chip::Cpu { "El CPU" } else { "La GPU" }),
     alert_heat_process: |p| format!("El proceso con más carga es {p}."),
     alert_heat_plain: "Revisa que nada tape los ventiladores.",
+    cpu_temperature: "Temperatura del CPU",
+    sensor_enable: "Solo un driver del sistema puede leer la temperatura del CPU. Voltray descargará PawnIO, un driver firmado y de código abierto, y lo instalará con un pequeño servicio. Windows pedirá permiso.\n\nAlgunos anticheat, como FACEIT, pueden bloquear este driver. Si juegas competitivo, revisa antes sus reglas.\n\nPuedes quitarlo desde aquí cuando quieras.",
+    sensor_remove: "Se quitará el servicio de temperatura, y también el driver PawnIO si lo instaló Voltray. Windows pedirá permiso.",
+    sensor_failed: |code| {
+        let step = match code {
+            2 => "No se pudo descargar el driver. Revisa tu conexión.",
+            3 => "La descarga no es el archivo esperado, así que no se instaló.",
+            4 => "El instalador del driver informó un error.",
+            5 => "No se pudo iniciar el servicio.",
+            _ => "Voltray no pudo escribir en Archivos de programa.",
+        };
+        format!("No se completó el cambio. {step}")
+    },
     remind: "Recordar en 1 h",
     mute_today: "Silenciar hoy",
     see_system: "Ver sistema",

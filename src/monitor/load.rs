@@ -36,6 +36,7 @@ impl Loads {
         }
         Load {
             cpu,
+            cpu_temperature: crate::sensor::temperature(),
             ram_used: memory.ullTotalPhys - memory.ullAvailPhys,
             ram_total: memory.ullTotalPhys,
             gpu: self.gpu.as_mut().map(Adapter::sample),

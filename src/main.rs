@@ -6,6 +6,7 @@ mod domain;
 mod estimate;
 mod i18n;
 mod monitor;
+mod sensor;
 mod sources;
 mod system;
 mod ui;
@@ -14,6 +15,9 @@ fn main() {
     match std::env::args().nth(1).as_deref() {
         // Writes to a redirected or piped stdout; a GUI process has no console.
         Some("--probe") => probe(),
+        Some("--sensor") => sensor::serve(),
+        Some("--sensor-enable") => finish(sensor::enable()),
+        Some("--sensor-remove") => finish(sensor::remove()),
         #[cfg(debug_assertions)]
         Some("--render") => ui::render(std::env::args().nth(2).unwrap_or_default().as_ref()),
         Some("--demo") => _ = ui::run(demo::poll, config::Config { ephemeral: true, ..Default::default() }),
@@ -36,4 +40,9 @@ fn probe() {
         }
         samples < 5
     });
+}
+
+/// Reports the failed step to the panel through the exit code.
+fn finish(result: Result<(), sensor::Failure>) {
+    std::process::exit(result.err().map_or(0, |failure| failure as i32));
 }

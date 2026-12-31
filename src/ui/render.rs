@@ -9,7 +9,7 @@ use super::tray::{self, Face, Look};
 use super::icons;
 use crate::config::{Config, Layout};
 use crate::domain::{Store, now};
-use crate::i18n::Language;
+use crate::i18n::{Chip, Language};
 use crate::monitor::*;
 use std::path::Path;
 use windows::Win32::Foundation::{COLORREF, RECT};
@@ -53,6 +53,7 @@ pub fn render(folder: &Path) {
             polling: false,
             minutes_since_poll: Some(2),
             autostart: true,
+            sensor: true,
             reveal: 1.0,
             scroll: if name == "8b-settings-end" { 167.0 } else { 0.0 },
             height,
@@ -71,9 +72,9 @@ pub fn render(folder: &Path) {
             detail: (t.alert_battery_left)("10 h"),
         },
         Card {
-            subject: Subject::Heat,
+            subject: Subject::Heat(Chip::Gpu),
             icon: icons::HEAT,
-            title: (t.alert_heat)(5, 87),
+            title: (t.alert_heat)(Chip::Gpu, 5, 87),
             detail: (t.alert_heat_process)("Juego"),
         },
     ];
@@ -191,6 +192,7 @@ fn snapshot() -> Snapshot {
     Snapshot {
         load: Load {
             cpu: 18.0,
+            cpu_temperature: Some(52.0),
             ram_used: gb(11.2),
             ram_total: gb(31.9),
             gpu: Some(Gpu { load: 6.0, temperature: Some(44.0), memory_used: gb(1.9) }),
