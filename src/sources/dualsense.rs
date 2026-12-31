@@ -1,6 +1,6 @@
 //! Sony DualSense over USB or Bluetooth. Layout from Sony's Linux driver (hid-playstation).
 
-use crate::domain::{Kind, Reading};
+use crate::domain::{Kind, Link, Reading};
 use hidapi::HidApi;
 use std::time::{Duration, Instant};
 
@@ -33,6 +33,7 @@ pub fn poll(api: &HidApi) -> Vec<Reading> {
                         kind: Kind::Gamepad,
                         level,
                         charging,
+                        link: if buf[0] == 0x31 { Link::Bluetooth } else { Link::Cable },
                         parts: vec![],
                     });
                 }

@@ -118,7 +118,7 @@ impl Processes {
         let Some(elapsed) = elapsed else { return vec![] };
         let cores = std::thread::available_parallelism().map_or(1, |n| n.get()) as f64;
         let mut programs: Vec<_> = programs.into_iter().collect();
-        programs.sort_by(|a, b| b.1.cmp(&a.1));
+        programs.sort_by_key(|p| std::cmp::Reverse(p.1));
         programs
             .into_iter()
             .take(TOP)

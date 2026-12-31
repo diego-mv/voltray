@@ -1,6 +1,6 @@
 //! AirPods and Beats, from the status they broadcast over Bluetooth Low Energy.
 
-use crate::domain::{Kind, Part, Reading};
+use crate::domain::{Kind, Link, Part, Reading, Slot};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -72,18 +72,18 @@ fn parse(d: &[u8]) -> Option<(u16, Reading)> {
     let (left_charging, right_charging) =
         if left_primary { (flags & 1 != 0, flags & 2 != 0) } else { (flags & 2 != 0, flags & 1 != 0) };
 
-    let part = |label, nibble: u8, charging| {
+    let part = |slot, nibble: u8, charging| {
         // 15 means the component is not connected.
-        (nibble <= 10).then_some(Part { label, level: nibble * 10, charging })
+        (nibble <= 10).then_some(Part { slot, level: nibble * 10, charging })
     };
     let buds: Vec<Part> =
-        [part("L", left, left_charging), part("R", right, right_charging)].into_iter().flatten().collect();
-    let case = part("Case", d[7] & 0x0f, flags & 4 != 0);
+        [part(Slot::Left, left, left_charging), part(Slot::Right, right, right_charging)].into_iter().flatten().collect();
+    let case = part(Slot::Case, d[7] & 0x0f, flags & 4 != 0);
     let weakest = buds.iter().min_by_key(|p| p.level).or(case.as_ref())?;
     let (level, charging) = (weakest.level, weakest.charging);
     let parts = if over_ear { vec![] } else { buds.into_iter().chain(case).collect() };
     let kind = if over_ear { Kind::Headphones } else { Kind::Earbuds };
-    Some((model, Reading { id: format!("apple:{model:04x}"), name: name.into(), kind, level, charging, parts }))
+    Some((model, Reading { id: format!("apple:{model:04x}"), name: name.into(), kind, level, charging, parts, link: Link::Bluetooth }))
 }
 
 fn describe(model: u16) -> (&'static str, bool) {
@@ -109,23 +109,23 @@ mod tests {
         d
     }
 
-    fn levels(r: &Reading) -> Vec<(&str, u8, bool)> {
-        r.parts.iter().map(|p| (p.label, p.level, p.charging)).collect()
+    fn levels(r: &Reading) -> Vec<(Slot, u8, bool)> {
+        r.parts.iter().map(|p| (p.slot, p.level, p.charging)).collect()
     }
 
     #[test]
     fn swaps_sides_with_the_primary_bud() {
         let (_, r) = parse(&packet(0x20, 0x95, 0x17)).unwrap();
-        assert_eq!(levels(&r), [("L", 50, true), ("R", 90, false), ("Case", 70, false)]);
+        assert_eq!(levels(&r), [(Slot::Left, 50, true), (Slot::Right, 90, false), (Slot::Case, 70, false)]);
         assert_eq!((r.level, r.charging), (50, true));
         let (_, r) = parse(&packet(0x00, 0x95, 0x17)).unwrap();
-        assert_eq!(levels(&r), [("L", 90, false), ("R", 50, true), ("Case", 70, false)]);
+        assert_eq!(levels(&r), [(Slot::Left, 90, false), (Slot::Right, 50, true), (Slot::Case, 70, false)]);
     }
 
     #[test]
     fn disconnected_components_are_omitted() {
         let (_, r) = parse(&packet(0x20, 0xf8, 0x0f)).unwrap();
-        assert_eq!(levels(&r), [("L", 80, false)]);
+        assert_eq!(levels(&r), [(Slot::Left, 80, false)]);
         assert!(parse(&packet(0x20, 0xff, 0x0f)).is_none());
     }
 

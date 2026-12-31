@@ -1,6 +1,6 @@
 //! Logitech mice, keyboards and headsets through HID++ 2.0, over a receiver, cable or Bluetooth.
 
-use crate::domain::{Kind, Reading};
+use crate::domain::{Kind, Link, Reading};
 use hidapi::{DeviceInfo, HidApi, HidDevice};
 use std::time::{Duration, Instant};
 
@@ -33,11 +33,12 @@ pub fn poll(api: &HidApi) -> Vec<Reading> {
             .and_then(|d| d.open_device(api).ok());
         let channel = Channel { long, short };
         let pid = info.product_id();
-        let direct = channel.device(DIRECT, pid);
+        let wired = if info.usage_page() == 0xff43 { Link::Bluetooth } else { Link::Cable };
+        let direct = channel.device(DIRECT, pid, wired);
         if direct.is_some() {
             out.extend(direct);
         } else if info.usage_page() == 0xff00 {
-            out.extend((1..=6).filter_map(|slot| channel.device(slot, pid)));
+            out.extend((1..=6).filter_map(|slot| channel.device(slot, pid, Link::Receiver)));
         }
     }
     out
@@ -60,10 +61,10 @@ enum Reply {
 }
 
 impl Channel {
-    fn device(&self, slot: u8, pid: u16) -> Option<Reading> {
+    fn device(&self, slot: u8, pid: u16, link: Link) -> Option<Reading> {
         let (level, charging) = self.battery(slot)?;
         let (name, kind) = self.identity(slot).unwrap_or_else(|| ("Logitech device".into(), Kind::Other));
-        Some(Reading { id: format!("logi:{pid:04x}:{slot}"), name, kind, level, charging, parts: vec![] })
+        Some(Reading { id: format!("logi:{pid:04x}:{slot}"), name, kind, level, charging, parts: vec![], link })
     }
 
     fn battery(&self, slot: u8) -> Option<(u8, bool)> {

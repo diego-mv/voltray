@@ -1,6 +1,6 @@
 //! Notification area icon, drawn in software so an idle app loads no graphics stack.
 
-use crate::config::TrayStyle;
+
 use std::ffi::c_void;
 use windows::Win32::Foundation::{COLORREF, HWND, RECT};
 use windows::Win32::Graphics::Gdi::*;
@@ -10,10 +10,17 @@ use windows::core::w;
 
 pub const MESSAGE: u32 = WM_APP + 1;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, PartialEq)]
+pub enum Face {
+    Ring(u8),
+    Battery(u8),
+    Text(String),
+    Bolt,
+}
+
+#[derive(Clone, PartialEq)]
 pub struct Look {
-    pub style: TrayStyle,
-    pub level: Option<u8>,
+    pub face: Face,
     /// 0xRRGGBB for the filled part and for outlines.
     pub fill: u32,
     pub ink: u32,
@@ -48,7 +55,7 @@ impl Tray {
             return;
         }
         let old = self.icon;
-        if let Some(icon) = make_icon(&look) {
+        if let Some(icon) = make_icon(&next.as_ref().unwrap().0) {
             self.icon = icon;
         }
         let mut data = self.data();
@@ -69,15 +76,6 @@ impl Tray {
         self.shown = None;
     }
 
-    pub fn notify(&self, title: &str, text: &str) {
-        let mut data = self.data();
-        data.uFlags = NIF_INFO;
-        data.dwInfoFlags = NIIF_WARNING | NIIF_RESPECT_QUIET_TIME;
-        copy(&mut data.szInfoTitle, title);
-        copy(&mut data.szInfo, text);
-        unsafe { _ = Shell_NotifyIconW(NIM_MODIFY, &data) };
-    }
-
     pub fn remove(&mut self) {
         unsafe { _ = Shell_NotifyIconW(NIM_DELETE, &self.data()) };
     }
@@ -95,14 +93,15 @@ fn copy(target: &mut [u16], text: &str) {
     target[end] = 0;
 }
 
-fn make_icon(look: &Look) -> Option<HICON> {
-    let coverage = match (look.style, look.level) {
-        (TrayStyle::Number, Some(level)) => digits(look.size, level)?,
-        (TrayStyle::Battery, level) => sample(look.size, |x, y| battery(x, y, level.unwrap_or(0))),
-        (_, level) => sample(look.size, |x, y| ring(x, y, level.unwrap_or(0))),
+pub fn make_icon(look: &Look) -> Option<HICON> {
+    let coverage = match &look.face {
+        Face::Text(text) => letters(look.size, text)?,
+        Face::Battery(level) => sample(look.size, |x, y| battery(x, y, *level)),
+        Face::Ring(level) => sample(look.size, |x, y| ring(x, y, *level)),
+        Face::Bolt => sample(look.size, bolt),
     };
     unsafe {
-        let (color, bits) = bitmap(look.size)?;
+        let (color, bits) = bitmap(look.size, look.size)?;
         for (pixel, (fill, ink)) in std::slice::from_raw_parts_mut(bits, coverage.len()).iter_mut().zip(&coverage) {
             let ink = ink * (1.0 - fill);
             let alpha = fill + ink;
@@ -163,11 +162,25 @@ fn battery(x: f32, y: f32, level: u8) -> (f32, f32) {
     }
 }
 
-fn digits(size: i32, level: u8) -> Option<Vec<(f32, f32)>> {
-    let mut text: Vec<u16> = level.to_string().encode_utf16().collect();
-    let height = if level >= 100 { size * 5 / 8 } else { size * 7 / 8 };
+fn bolt(x: f32, y: f32) -> (f32, f32) {
+    // The charging icon of the panel, scaled up to fill the space.
+    const SHAPE: [(f32, f32); 7] =
+        [(0.56, 0.0), (0.12, 0.56), (0.45, 0.56), (0.39, 1.0), (0.88, 0.40), (0.55, 0.40), (0.62, 0.0)];
+    let mut inside = false;
+    for (i, &(x1, y1)) in SHAPE.iter().enumerate() {
+        let (x2, y2) = SHAPE[(i + 1) % SHAPE.len()];
+        if (y1 > y) != (y2 > y) && x < (x2 - x1) * (y - y1) / (y2 - y1) + x1 {
+            inside = !inside;
+        }
+    }
+    (inside as u8 as f32, 0.0)
+}
+
+fn letters(size: i32, text: &str) -> Option<Vec<(f32, f32)>> {
+    let height = if text.chars().count() > 2 { size * 5 / 8 } else { size * 7 / 8 };
+    let mut text: Vec<u16> = text.encode_utf16().collect();
     unsafe {
-        let (dib, bits) = bitmap(size)?;
+        let (dib, bits) = bitmap(size, size)?;
         let dc = CreateCompatibleDC(None);
         let font = CreateFontW(
             -height, 0, 0, 0, 600, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
@@ -191,12 +204,12 @@ fn digits(size: i32, level: u8) -> Option<Vec<(f32, f32)>> {
     }
 }
 
-unsafe fn bitmap(size: i32) -> Option<(HBITMAP, *mut u32)> {
+pub unsafe fn bitmap(width: i32, height: i32) -> Option<(HBITMAP, *mut u32)> {
     let info = BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
             biSize: size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: size,
-            biHeight: -size,
+            biWidth: width,
+            biHeight: -height,
             biPlanes: 1,
             biBitCount: 32,
             ..Default::default()

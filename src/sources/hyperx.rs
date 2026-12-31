@@ -1,6 +1,6 @@
 //! HyperX Cloud Flight S dongle. Values verified against real hardware.
 
-use crate::domain::{Kind, Reading};
+use crate::domain::{Kind, Link, Reading};
 use hidapi::{HidApi, HidDevice};
 use std::time::{Duration, Instant};
 
@@ -31,6 +31,7 @@ fn read(dev: &HidDevice) -> Option<Reading> {
         kind: Kind::Headphones,
         level,
         charging,
+        link: Link::Receiver,
         parts: vec![],
     })
 }

@@ -65,3 +65,28 @@ pub fn set_menu_theme(dark: bool) {
         }
     }
 }
+
+/// Accent shade that Windows itself uses on dark or light surfaces, as 0xRRGGBB.
+pub fn accent_shade(dark: bool) -> u32 {
+    // Eight RGBA colors from lightest to darkest, with the base color at index 3.
+    let mut palette = [0u8; 32];
+    let mut size = palette.len() as u32;
+    let key = w!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Accent");
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER, key, w!("AccentPalette"), RRF_RT_REG_BINARY, None, Some(palette.as_mut_ptr() as _), Some(&mut size),
+        )
+    };
+    if status != ERROR_SUCCESS || size != 32 {
+        return accent();
+    }
+    let shade = &palette[if dark { 1 } else { 4 } * 4..];
+    (shade[0] as u32) << 16 | (shade[1] as u32) << 8 | shade[2] as u32
+}
+
+/// Unix time of the next local midnight.
+pub fn next_midnight(now: u64) -> u64 {
+    let t = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    let today = t.wHour as u64 * 3600 + t.wMinute as u64 * 60 + t.wSecond as u64;
+    now + 86400 - today
+}

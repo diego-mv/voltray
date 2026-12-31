@@ -1,6 +1,6 @@
 //! User preferences, stored as TOML in %APPDATA%\voltray\config.toml.
 
-use crate::domain::{Device, Kind};
+use crate::domain::{Device, Kind, Store};
 use crate::i18n::Language;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -32,12 +32,28 @@ pub enum TrayStyle {
     Battery,
 }
 
+/// Sections of the summary tab.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Summary {
+    pub batteries: bool,
+    pub performance: bool,
+    pub network: bool,
+    pub audio: bool,
+}
+
+impl Default for Summary {
+    fn default() -> Self {
+        Summary { batteries: true, performance: true, network: true, audio: true }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     pub language: Language,
     pub theme: Theme,
-    /// "system" or a "#rrggbb" color.
+    /// "system", a preset from `ui::theme` or a "#rrggbb" color.
     pub accent: String,
     pub layout: Layout,
     pub compact: bool,
@@ -47,8 +63,11 @@ pub struct Config {
     pub tray_device: Option<String>,
     /// Low battery threshold in percent; 0 turns alerts off.
     pub alert_at: u8,
+    /// Graphics card limit in Celsius; 0 turns alerts off.
+    pub heat_at: u8,
     pub refresh_minutes: u32,
     pub show_offline: bool,
+    pub summary: Summary,
     /// Device ids in display order. Unlisted devices follow.
     pub order: Vec<String>,
     pub devices: BTreeMap<String, DevicePrefs>,
@@ -71,14 +90,16 @@ impl Default for Config {
             language: Language::System,
             theme: Theme::System,
             accent: "system".into(),
-            layout: Layout::List,
+            layout: Layout::Tiles,
             compact: false,
             transparency: true,
             tray_style: TrayStyle::Ring,
             tray_device: None,
             alert_at: 20,
+            heat_at: 85,
             refresh_minutes: 5,
             show_offline: true,
+            summary: Summary::default(),
             order: vec![],
             devices: BTreeMap::new(),
             ephemeral: false,
@@ -86,33 +107,51 @@ impl Default for Config {
     }
 }
 
-fn path() -> Option<PathBuf> {
-    Some(PathBuf::from(std::env::var_os("APPDATA")?).join("voltray").join("config.toml"))
+fn path(file: &str) -> Option<PathBuf> {
+    Some(PathBuf::from(std::env::var_os("APPDATA")?).join("voltray").join(file))
+}
+
+fn read<T: Default + for<'a> Deserialize<'a>>(file: &str) -> T {
+    let Some(path) = path(file) else { return T::default() };
+    let Ok(text) = std::fs::read_to_string(&path) else { return T::default() };
+    toml::from_str(&text).unwrap_or_else(|_| {
+        // Keep a hand-edited file with a typo instead of overwriting it on the next save.
+        let _ = std::fs::copy(&path, path.with_extension("invalid.toml"));
+        T::default()
+    })
+}
+
+fn write<T: Serialize>(file: &str, value: &T) {
+    let (Some(path), Ok(text)) = (path(file), toml::to_string_pretty(value)) else { return };
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    // Replace atomically so a crash cannot leave a truncated file.
+    let temp = path.with_extension("tmp");
+    if std::fs::write(&temp, text).is_ok() {
+        let _ = std::fs::rename(&temp, &path);
+    }
 }
 
 impl Config {
     pub fn load() -> Config {
-        let Some(path) = path() else { return Config::default() };
-        let Ok(text) = std::fs::read_to_string(&path) else { return Config::default() };
-        toml::from_str(&text).unwrap_or_else(|_| {
-            // Keep a hand-edited file with a typo instead of overwriting it on the next save.
-            let _ = std::fs::copy(&path, path.with_extension("invalid.toml"));
-            Config::default()
-        })
+        read("config.toml")
     }
 
     pub fn save(&self) {
-        if self.ephemeral {
-            return;
+        if !self.ephemeral {
+            write("config.toml", self);
         }
-        let (Some(path), Ok(text)) = (path(), toml::to_string_pretty(self)) else { return };
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        // Replace atomically so a crash cannot leave a truncated file.
-        let temp = path.with_extension("tmp");
-        if std::fs::write(&temp, text).is_ok() {
-            let _ = std::fs::rename(&temp, &path);
+    }
+
+    /// Known devices, their last level and what was learned about their batteries.
+    pub fn load_devices(&self) -> Store {
+        if self.ephemeral { Store::default() } else { read("devices.toml") }
+    }
+
+    pub fn save_devices(&self, store: &Store) {
+        if !self.ephemeral {
+            write("devices.toml", store);
         }
     }
 
@@ -120,11 +159,6 @@ impl Config {
         self.devices.entry(id.to_string()).or_default()
     }
 
-    /// Custom RGB accent, or `None` to follow Windows.
-    pub fn accent_rgb(&self) -> Option<u32> {
-        let hex = self.accent.strip_prefix('#').filter(|h| h.len() == 6)?;
-        u32::from_str_radix(hex, 16).ok()
-    }
 
     fn hidden(&self, id: &str) -> bool {
         self.devices.get(id).is_some_and(|p| p.hidden)
@@ -171,11 +205,11 @@ impl Config {
 mod tests {
     use super::*;
     use crate::domain::Reading;
-    use std::time::Instant;
+    use crate::domain::Link;
 
     fn device(id: &str, level: u8) -> Device {
-        let reading = Reading { id: id.into(), name: id.into(), kind: Kind::Other, level, charging: false, parts: vec![] };
-        Device { reading, seen: Instant::now(), online: true }
+        let reading = Reading { id: id.into(), name: id.into(), kind: Kind::Other, level, charging: false, parts: vec![], link: Link::Cable };
+        Device { reading, seen: 0, online: true, track: Default::default() }
     }
 
     fn ids(devices: &[Device]) -> Vec<&str> {
@@ -220,13 +254,5 @@ mod tests {
         assert_eq!(c.tray_pick(&visible).unwrap().reading.id, "a");
         visible[0].online = false;
         assert_eq!(c.tray_pick(&visible).unwrap().reading.id, "b");
-    }
-
-    #[test]
-    fn accent_accepts_only_hex_colors() {
-        let accent = |s: &str| Config { accent: s.into(), ..Config::default() }.accent_rgb();
-        assert_eq!(accent("#ff8800"), Some(0xff8800));
-        assert_eq!(accent("system"), None);
-        assert_eq!(accent("#zzz"), None);
     }
 }

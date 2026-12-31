@@ -1,6 +1,6 @@
 //! Any Bluetooth device whose battery Windows itself knows, classic or low energy.
 
-use crate::domain::{Kind, Reading};
+use crate::domain::{Kind, Link, Reading};
 use windows::Win32::Devices::DeviceAndDriverInstallation::*;
 use windows::Win32::Devices::Properties::{DEVPROPTYPE, DEVPROP_TYPE_BYTE};
 use windows::Win32::Foundation::DEVPROPKEY;
@@ -42,7 +42,7 @@ fn poll_enumerator(enumerator: &str) -> Vec<Reading> {
             let class = property(root, &CLASS_OF_DEVICE)
                 .and_then(|(_, v)| Some(u32::from_le_bytes(v.get(..4)?.try_into().ok()?)));
             let kind = classify(class, &name);
-            Some(Reading { id: format!("bt:{address}"), name, kind, level, charging: false, parts: vec![] })
+            Some(Reading { id: format!("bt:{address}"), name, kind, level, charging: false, parts: vec![], link: Link::Bluetooth })
         })
         .collect()
 }

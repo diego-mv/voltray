@@ -1,5 +1,8 @@
 //! Output devices, volumes and the microphone, through Core Audio.
 
+// COM method names come from the interface definition.
+#![allow(non_snake_case)]
+
 use super::apps::{Names, path_of};
 use super::{AppVolume, Audio, Microphone, Output};
 use std::ffi::c_void;
@@ -8,7 +11,7 @@ use windows::Win32::Foundation::{PROPERTYKEY, S_OK};
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use windows::Win32::Media::Audio::*;
 use windows::Win32::System::Com::*;
-use windows::core::{GUID, HRESULT, HSTRING, IUnknown, IUnknown_Vtbl, Interface, PCWSTR, Result, interface};
+use windows::core::{GUID, HRESULT, HSTRING, IUnknown, Interface, PCWSTR, Result, interface};
 
 fn enumerator() -> Result<IMMDeviceEnumerator> {
     unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }

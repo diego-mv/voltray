@@ -1,19 +1,30 @@
-//! Window, message loop and state. Drawing lives in `panel`, the icon in `tray`.
+//! Windows, message loop and state. Drawing lives in `panel` and `cards`, the icon in `tray`.
 
 mod canvas;
+mod cards;
+mod icons;
 mod panel;
+#[cfg(debug_assertions)]
+mod render;
+mod theme;
 mod tray;
 
-use crate::config::{Config, Theme};
-use crate::domain::{Kind, Reading, Store};
+use crate::config::{Config, Theme, TrayStyle};
+use crate::domain::{Device, HEAT_MINUTES, Heat, Kind, Reading, Store, now};
 use crate::i18n::Text;
+use crate::monitor::{self, Command, Need, Snapshot};
 use crate::system;
 use canvas::Canvas;
-use panel::{Action, Hit, Palette, Scene, Setting, View};
+use cards::{Answer, Card, Pick, Subject};
+use panel::{Action, Drawn, Module, Scene, Setting, Slider, View};
+#[cfg(debug_assertions)]
+pub use render::render;
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
-use tray::{Look, Tray};
+use theme::Palette;
+use tray::{Face, Look, Tray};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
@@ -22,16 +33,23 @@ use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::Controls::{MARGINS, WM_MOUSELEAVE};
 use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, PCWSTR, Result, w};
 
 const CLASS: PCWSTR = w!("VoltrayPanel");
+const ALERT_CLASS: PCWSTR = w!("VoltrayAlert");
 const READINGS: u32 = WM_APP + 2;
 const OPEN: u32 = WM_APP + 3;
+const SNAPSHOT: u32 = WM_APP + 4;
 const TIMER_REVEAL: usize = 1;
 const TIMER_REFRESH: usize = 2;
+/// Alerts held back while a full-screen program runs.
+const TIMER_RETRY: usize = 3;
+const TIMER_DISMISS: usize = 4;
 const REVEAL: f32 = 0.28;
 const MARGIN: i32 = 12;
+const HISTORY: Duration = Duration::from_secs(60);
 
 enum Request {
     Poll,
@@ -40,19 +58,33 @@ enum Request {
 
 struct App {
     hwnd: HWND,
+    alert: HWND,
     config: Config,
     store: Store,
     tray: Tray,
     worker: Sender<Request>,
+    monitor: Sender<Command>,
     taskbar_created: u32,
     polling: bool,
     last_poll: Option<Instant>,
 
+    live: Snapshot,
+    history: VecDeque<(Instant, [f32; 3])>,
+    heat: Heat,
+    hot: bool,
+
+    cards: Vec<Card>,
+    card_hits: Vec<(canvas::Rect, Pick)>,
+    card_hover: Option<Pick>,
+    card_canvas: Option<Canvas>,
+
+    shown: bool,
     view: View,
     canvas: Option<Canvas>,
-    hits: Vec<Hit>,
+    drawn: Drawn,
     hover: Option<Action>,
     focus: Option<Action>,
+    drag: Option<Action>,
     rename: Option<(String, String)>,
     scroll: f32,
     opened: Instant,
@@ -70,6 +102,25 @@ fn with<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
     APP.with(|a| a.try_borrow_mut().ok()?.as_mut().map(f))
 }
 
+type WindowProc = unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT;
+
+unsafe fn window(class: PCWSTR, style: WINDOW_EX_STYLE, proc: WindowProc) -> Result<HWND> {
+    unsafe {
+        let instance: HINSTANCE = GetModuleHandleW(None)?.into();
+        let definition = WNDCLASSEXW {
+            cbSize: size_of::<WNDCLASSEXW>() as u32,
+            lpfnWndProc: Some(proc),
+            hInstance: instance,
+            hCursor: LoadCursorW(None, IDC_ARROW)?,
+            lpszClassName: class,
+            ..Default::default()
+        };
+        RegisterClassExW(&definition);
+        let style = style | WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
+        CreateWindowExW(style, class, w!("Voltray"), WS_POPUP, 0, 0, 0, 0, None, None, Some(instance), None)
+    }
+}
+
 pub fn run(poll: fn() -> Vec<Reading>, config: Config) -> Result<()> {
     unsafe {
         // Held until exit. A second launch opens the running panel instead.
@@ -82,43 +133,47 @@ pub fn run(poll: fn() -> Vec<Reading>, config: Config) -> Result<()> {
             return Ok(());
         }
         _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        let instance: HINSTANCE = GetModuleHandleW(None)?.into();
-        let class = WNDCLASSEXW {
-            cbSize: size_of::<WNDCLASSEXW>() as u32,
-            lpfnWndProc: Some(wndproc),
-            hInstance: instance,
-            hCursor: LoadCursorW(None, IDC_ARROW)?,
-            lpszClassName: CLASS,
-            ..Default::default()
-        };
-        RegisterClassExW(&class);
-        let hwnd = CreateWindowExW(
-            WS_EX_TOOLWINDOW | WS_EX_TOPMOST, CLASS, w!("Voltray"), WS_POPUP, 0, 0, 0, 0, None, None, Some(instance), None,
-        )?;
+        let hwnd = window(CLASS, WINDOW_EX_STYLE::default(), wndproc)?;
+        let alert = window(ALERT_CLASS, WS_EX_NOACTIVATE, alert_proc)?;
 
         let (worker, requests) = channel();
         let interval = minutes(config.refresh_minutes);
         let target = hwnd.0 as isize;
         std::thread::spawn(move || poll_loop(target, requests, interval, poll));
-        let now = Instant::now();
+        let (monitor, commands) = channel();
+        std::thread::spawn(move || monitor::run(commands, |snapshot| post(target, SNAPSHOT, snapshot)));
+
+        let start = Instant::now();
         let app = App {
             hwnd,
+            alert,
+            store: config.load_devices(),
             config,
-            store: Store::default(),
             tray: Tray::new(hwnd),
             worker,
+            monitor,
             taskbar_created: RegisterWindowMessageW(w!("TaskbarCreated")),
             polling: true,
             last_poll: None,
-            view: View::Devices,
+            live: Snapshot::default(),
+            history: VecDeque::new(),
+            heat: Heat::default(),
+            hot: false,
+            cards: vec![],
+            card_hits: vec![],
+            card_hover: None,
+            card_canvas: None,
+            shown: false,
+            view: View::Summary,
             canvas: None,
-            hits: vec![],
+            drawn: Drawn::default(),
             hover: None,
             focus: None,
+            drag: None,
             rename: None,
             scroll: 0.0,
-            opened: now,
-            closed: now,
+            opened: start,
+            closed: start,
             autostart: false,
         };
         APP.with(|a| *a.borrow_mut() = Some(app));
@@ -134,19 +189,23 @@ pub fn run(poll: fn() -> Vec<Reading>, config: Config) -> Result<()> {
 }
 
 fn minutes(n: u32) -> Duration {
-    Duration::from_secs(n.clamp(1, 24 * 60) as u64 * 60)
+    Duration::from_secs(n.clamp(1, 15) as u64 * 60)
+}
+
+/// Hands a value to the window thread. False when the window is gone.
+fn post<T>(hwnd: isize, message: u32, value: T) -> bool {
+    let value = Box::into_raw(Box::new(value));
+    unsafe {
+        let sent = PostMessageW(Some(HWND(hwnd as _)), message, WPARAM(0), LPARAM(value as isize)).is_ok();
+        if !sent {
+            drop(Box::from_raw(value));
+        }
+        sent
+    }
 }
 
 fn poll_loop(hwnd: isize, requests: Receiver<Request>, mut interval: Duration, poll: fn() -> Vec<Reading>) {
-    loop {
-        let readings = Box::into_raw(Box::new(poll()));
-        unsafe {
-            let hwnd = HWND(hwnd as _);
-            if PostMessageW(Some(hwnd), READINGS, WPARAM(0), LPARAM(readings as isize)).is_err() {
-                drop(Box::from_raw(readings));
-                return;
-            }
-        }
+    while post(hwnd, READINGS, poll()) {
         loop {
             match requests.recv_timeout(interval) {
                 Ok(Request::Interval(i)) => interval = i,
@@ -166,8 +225,17 @@ impl App {
         }
     }
 
-    fn accent(&self) -> u32 {
-        self.config.accent_rgb().unwrap_or_else(system::accent)
+    fn palette(&self, transparent: bool) -> Palette {
+        let dark = self.dark();
+        Palette::new(dark, theme::accent(&self.config.accent, dark), transparent)
+    }
+
+    fn text(&self) -> &'static Text {
+        self.config.language.text()
+    }
+
+    fn devices(&self) -> Vec<Device> {
+        self.config.arrange(&self.store.devices)
     }
 
     fn poll(&mut self) {
@@ -178,66 +246,158 @@ impl App {
         self.redraw();
     }
 
+    /// Tells the monitor what is on screen, so nothing else is read.
+    fn sync_need(&self) {
+        let (on, view) = (self.config.summary, self.view);
+        let summary = self.shown && view == View::Summary;
+        let need = Need {
+            live: self.shown,
+            net: summary && on.network,
+            // While hot, to name the culprit in the alert.
+            processes: self.shown && view == View::System || self.hot,
+            disks: self.shown && view == View::System,
+            audio: self.shown && view == View::Audio || summary && on.audio,
+        };
+        _ = self.monitor.send(Command::Need(need));
+    }
+
     fn receive(&mut self, readings: Vec<Reading>) {
         self.polling = false;
         self.last_poll = Some(Instant::now());
-        self.store.apply(readings, Instant::now());
-        let alerts = match self.config.alert_at {
-            0 => vec![],
-            t => self.store.take_alerts(t),
-        };
+        self.store.apply(readings, now());
+        self.config.save_devices(&self.store);
+        self.check_batteries();
         self.update_tray();
-        for r in alerts {
-            let prefs = self.config.devices.get(&r.id);
-            if prefs.is_some_and(|p| p.hidden) {
-                continue;
-            }
-            let name = prefs.and_then(|p| p.name.clone()).unwrap_or(r.name);
-            let t = self.config.language.text();
-            self.tray.notify(t.low_battery, &(t.low_battery_detail)(&name, r.level));
+    }
+
+    fn check_batteries(&mut self) {
+        if self.config.alert_at == 0 {
+            return;
+        }
+        let t = self.text();
+        let alerts = self.store.take_alerts(self.config.alert_at, now());
+        // `arrange` applies custom names and drops hidden devices.
+        for d in self.config.arrange(&alerts) {
+            let r = &d.reading;
+            let detail = d
+                .minutes_left()
+                .map_or(t.alert_battery_plain.to_string(), |m| (t.alert_battery_left)(&panel::duration(t, m)));
+            let title = (t.alert_battery)(&r.name, r.level);
+            self.push_card(Card { subject: Subject::Device(r.id.clone()), icon: icons::device(r.kind), title, detail });
+        }
+    }
+
+    fn push_card(&mut self, card: Card) {
+        self.cards.retain(|c| c.subject != card.subject);
+        self.cards.push(card);
+    }
+
+    fn observe(&mut self, snapshot: Snapshot) {
+        let load = &snapshot.load;
+        let temperature = load.gpu.as_ref().and_then(|g| g.temperature);
+        let ram = load.ram_used as f32 * 100.0 / load.ram_total.max(1) as f32;
+        self.history.push_back((Instant::now(), [load.cpu, load.gpu.as_ref().map_or(0.0, |g| g.load), ram]));
+        // One point older than the window, so the line starts at its edge.
+        while self.history.get(1).is_some_and(|(at, _)| at.elapsed() > HISTORY) {
+            self.history.pop_front();
+        }
+
+        // Sections that were not requested come empty; keep their last value so that
+        // switching tabs does not flash.
+        let audio = if self.drag.is_some() { None } else { snapshot.audio };
+        self.live = Snapshot {
+            load: snapshot.load,
+            net: snapshot.net.or(self.live.net.take()),
+            processes: if snapshot.processes.is_empty() { std::mem::take(&mut self.live.processes) } else { snapshot.processes },
+            disks: if snapshot.disks.is_empty() { std::mem::take(&mut self.live.disks) } else { snapshot.disks },
+            audio: audio.or(self.live.audio.take()),
+        };
+        self.check_heat(temperature);
+        if self.shown {
+            self.redraw();
+        }
+    }
+
+    fn check_heat(&mut self, temperature: Option<f32>) {
+        let limit = self.config.heat_at;
+        let hot = limit > 0 && temperature.is_some_and(|t| t >= limit as f32);
+        if let Some(degrees) = temperature.filter(|_| limit > 0)
+            && self.heat.observe(degrees, limit, now())
+        {
+            let t = self.text();
+            let detail = self
+                .live
+                .processes
+                .first()
+                .map_or(t.alert_heat_plain.to_string(), |p| (t.alert_heat_process)(&p.name));
+            let title = (t.alert_heat)(HEAT_MINUTES, degrees.round() as u32);
+            self.push_card(Card { subject: Subject::Heat, icon: icons::HEAT, title, detail });
+        }
+        let changed = hot != self.hot;
+        self.hot = hot;
+        if changed {
+            self.sync_need();
+        }
+        if changed || hot {
+            self.update_tray();
         }
     }
 
     fn update_tray(&mut self) {
-        let devices = self.config.arrange(&self.store.devices);
-        let picked = self.config.tray_pick(&devices).map(|d| &d.reading);
-        let ink = if system::taskbar_is_dark() { 0xffffff } else { 0x1a1a1a };
-        let fill = match picked {
-            Some(r) if r.charging => panel::CHARGING,
-            Some(r) if r.level <= self.config.alert_at.max(10) => panel::LOW,
-            _ => ink,
+        let devices = self.devices();
+        let dark = system::taskbar_is_dark();
+        let ink = if dark { 0xf2f4f6 } else { 0x1b1f24 };
+        let shown = self.config.tray_pick(&devices);
+        let lowest = devices.iter().filter(|d| d.online && !d.reading.charging).min_by_key(|d| d.reading.level);
+        let low = lowest.filter(|d| d.reading.level <= self.config.alert_at);
+        let style = |d: &Device| match self.config.tray_style {
+            TrayStyle::Ring => Face::Ring(d.reading.level),
+            TrayStyle::Number => Face::Text(d.reading.level.to_string()),
+            TrayStyle::Battery => Face::Battery(d.reading.level),
+        };
+        let accent = theme::accent(&self.config.accent, dark);
+        let temperature = self.live.load.gpu.as_ref().and_then(|g| g.temperature).filter(|_| self.hot);
+        // The most urgent fact wins.
+        let (face, fill) = if let Some(t) = temperature {
+            (Face::Text(format!("{t:.0}°")), theme::warn(dark))
+        } else if let Some(d) = low {
+            (style(d), theme::warn(dark))
+        } else if devices.iter().any(|d| d.online && d.reading.charging) {
+            (Face::Bolt, theme::charge(dark))
+        } else if let Some(d) = shown {
+            (style(d), if self.config.tray_style == TrayStyle::Number { ink } else { accent })
+        } else {
+            (Face::Ring(0), ink)
         };
         let size = unsafe { GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForSystem()) };
-        let look = Look { style: self.config.tray_style, level: picked.map(|r| r.level), fill, ink, size };
         let lines: Vec<String> = devices
             .iter()
             .filter(|d| d.online)
             .map(|d| format!("{}: {}%", d.reading.name, d.reading.level))
             .collect();
         let tip = if lines.is_empty() { "Voltray".into() } else { lines.join("\n") };
-        self.tray.update(look, tip);
+        self.tray.update(Look { face, fill, ink, size }, tip);
     }
 
     fn redraw(&self) {
         unsafe { _ = InvalidateRect(Some(self.hwnd), None, false) };
     }
 
-    fn scale(&self) -> f32 {
-        unsafe { GetDpiForWindow(self.hwnd) as f32 / 96.0 }
+    fn desired_height(&self) -> f32 {
+        match self.view {
+            View::Summary => panel::summary_height(&self.config, &self.devices()),
+            _ => panel::TALL,
+        }
     }
 
-    fn client(&self) -> (i32, i32) {
-        let mut r = RECT::default();
-        unsafe { _ = GetClientRect(self.hwnd, &mut r) };
-        (r.right, r.bottom)
+    fn visible_height(&self) -> f32 {
+        client(self.hwnd).1 as f32 / scale(self.hwnd)
     }
 
-    fn content_height(&self) -> f32 {
-        panel::content_height(self.view, &self.config, self.config.arrange(&self.store.devices).len())
-    }
-
-    fn max_scroll(&self) -> f32 {
-        (self.content_height() - self.client().1 as f32 / self.scale()).max(0.0)
+    fn scroll_by(&mut self, delta: f32) {
+        let max = (self.drawn.content - self.visible_height()).max(0.0);
+        self.scroll = (self.scroll + delta).clamp(0.0, max);
+        self.redraw();
     }
 
     fn reveal(&self) -> f32 {
@@ -245,43 +405,104 @@ impl App {
         1.0 - (1.0 - t).powi(3)
     }
 
+    fn show(&mut self, view: View) {
+        self.view = view;
+        self.scroll = 0.0;
+        self.hover = None;
+        self.focus = None;
+        self.rename = None;
+        self.sync_need();
+    }
+
     fn paint(&mut self) {
-        let (w, h) = self.client();
+        let (w, h) = client(self.hwnd);
         if w == 0 || h == 0 {
             return;
         }
-        let scale = self.scale();
+        let scale = scale(self.hwnd);
         if self.canvas.is_none() {
             self.canvas = Canvas::new(self.hwnd, w as u32, h as u32, scale * 96.0).ok();
         }
         let Some(canvas) = &self.canvas else { return };
-        let devices = self.config.arrange(&self.store.devices);
+        let devices = self.devices();
+        let history: Vec<panel::Sample> = self
+            .history
+            .iter()
+            .map(|(at, v)| ((1.0 - at.elapsed().as_secs_f32() / HISTORY.as_secs_f32()).max(0.0), *v))
+            .collect();
         let scene = Scene {
             view: self.view,
             config: &self.config,
+            text: self.text(),
+            palette: self.palette(self.config.transparency),
             devices: &devices,
-            palette: Palette::new(self.dark(), self.accent(), self.config.transparency),
+            live: &self.live,
+            history: &history,
             hover: self.hover.clone(),
             focus: self.focus.clone(),
             rename: self.rename.as_ref().map(|(id, text)| (id.as_str(), text.as_str())),
             polling: self.polling,
+            minutes_since_poll: self.last_poll.map(|t| t.elapsed().as_secs() / 60),
             autostart: self.autostart,
             reveal: self.reveal(),
             scroll: self.scroll,
             height: h as f32 / scale,
+            now: now(),
         };
-        self.hits = scene.draw(canvas);
+        self.drawn = scene.draw(canvas);
         if canvas.end().is_err() {
             self.canvas = None;
             self.redraw();
         }
     }
 
+    fn paint_cards(&mut self) {
+        let (w, h) = client(self.alert);
+        if w == 0 || h == 0 || self.cards.is_empty() {
+            return;
+        }
+        if self.card_canvas.is_none() {
+            self.card_canvas = Canvas::new(self.alert, w as u32, h as u32, scale(self.alert) * 96.0).ok();
+        }
+        let Some(canvas) = &self.card_canvas else { return };
+        self.card_hits = cards::draw(canvas, &self.cards, &self.palette(false), self.text(), self.card_hover);
+        if canvas.end().is_err() {
+            self.card_canvas = None;
+        }
+    }
+
+    fn card_at(&self, lparam: LPARAM) -> Option<Pick> {
+        let (x, y) = dips(self.alert, lparam);
+        self.card_hits.iter().find(|(r, _)| r.contains(x, y)).map(|(_, pick)| *pick)
+    }
+
+    /// Applies the answer to a card and returns the view to open, if any.
+    fn answer(&mut self, (index, answer): Pick) -> Option<View> {
+        if index >= self.cards.len() {
+            return None;
+        }
+        let subject = self.cards.remove(index).subject;
+        self.card_hover = None;
+        let until = match answer {
+            Answer::Open if subject == Subject::Heat => return Some(View::System),
+            Answer::SeeSystem => return Some(View::System),
+            Answer::Open => return Some(View::Devices),
+            Answer::Remind => now() + 3600,
+            Answer::MuteToday => system::next_midnight(now()),
+        };
+        match subject {
+            Subject::Device(id) => {
+                self.store.snooze(&id, until);
+                self.config.save_devices(&self.store);
+            }
+            Subject::Heat => self.heat.muted_until = until,
+        }
+        None
+    }
+
     fn hit(&self, lparam: LPARAM) -> Option<Action> {
-        let s = self.scale();
-        let (x, y) = point(lparam);
-        let (x, y) = (x as f32 / s, y as f32 / s);
-        self.hits.iter().find(|h| h.rect.contains(x, y)).map(|h| h.action.clone())
+        let (x, y) = dips(self.hwnd, lparam);
+        self.drawn.at(x, y).map(|h| h.action.clone())
     }
 
     fn set_hover(&mut self, action: Option<Action>) {
@@ -292,19 +513,60 @@ impl App {
     }
 
     fn move_focus(&mut self, back: bool) {
-        let n = self.hits.len();
+        let hits = &self.drawn.hits;
+        let n = hits.len();
         if n == 0 {
             return;
         }
-        let now = self.focus.as_ref().and_then(|f| self.hits.iter().position(|h| h.action == *f));
-        let next = match (now, back) {
+        let at = self.focus.as_ref().and_then(|f| hits.iter().position(|h| h.action == *f));
+        let next = match (at, back) {
             (None, false) => 0,
             (None, true) => n - 1,
             (Some(i), false) => (i + 1) % n,
             (Some(i), true) => (i + n - 1) % n,
         };
-        self.focus = Some(self.hits[next].action.clone());
+        self.focus = Some(hits[next].action.clone());
+        self.scroll_by(self.drawn.scroll_to(next, self.visible_height()));
+    }
+
+    /// Moves the slider being dragged to a pointer position.
+    fn drag_to(&mut self, x: f32) {
+        let Some(action) = self.drag.clone() else { return };
+        if let Some(hit) = self.drawn.hits.iter().find(|h| h.action == action)
+            && let Action::Slide(slider) = action
+        {
+            self.slide(slider, hit.slide(x));
+        }
+    }
+
+    fn slider_value(&mut self, slider: &Slider) -> Option<&mut u8> {
+        let audio = self.live.audio.as_mut()?;
+        match slider {
+            Slider::Volume => Some(&mut audio.volume),
+            Slider::App(key) => audio.apps.iter_mut().find(|a| a.key == *key).map(|a| &mut a.volume),
+        }
+    }
+
+    fn slide(&mut self, slider: Slider, value: u8) {
+        // Shown at once; the monitor confirms it with its next sample.
+        match self.slider_value(&slider) {
+            Some(current) if *current != value => *current = value,
+            _ => return,
+        }
+        _ = self.monitor.send(match slider {
+            Slider::Volume => Command::Volume(value),
+            Slider::App(key) => Command::AppVolume(key, value),
+        });
         self.redraw();
+    }
+
+    /// Arrow keys on a focused slider. False when the focus is elsewhere.
+    fn nudge(&mut self, delta: i32) -> bool {
+        let Some(Action::Slide(slider)) = self.focus.clone() else { return false };
+        if let Some(value) = self.slider_value(&slider).map(|v| *v) {
+            self.slide(slider, (value as i32 + delta).clamp(0, 100) as u8);
+        }
+        true
     }
 
     fn finish_rename(&mut self, keep: bool) {
@@ -327,18 +589,25 @@ impl App {
     fn set(&mut self, setting: Setting) {
         let c = &mut self.config;
         match setting {
-            Setting::Language(v) => c.language = v,
+            Setting::Module(module, v) => match module {
+                Module::Batteries => c.summary.batteries = v,
+                Module::Performance => c.summary.performance = v,
+                Module::Network => c.summary.network = v,
+                Module::Audio => c.summary.audio = v,
+            },
+            Setting::AlertAt(v) => c.alert_at = v,
+            Setting::HeatAt(v) => c.heat_at = v,
             Setting::Theme(v) => c.theme = v,
             Setting::Accent(v) => c.accent = v.into(),
             Setting::Layout(v) => c.layout = v,
             Setting::Compact(v) => c.compact = v,
             Setting::Transparency(v) => c.transparency = v,
             Setting::TrayStyle(v) => c.tray_style = v,
-            Setting::AlertAt(v) => c.alert_at = v,
             Setting::RefreshMinutes(v) => {
                 c.refresh_minutes = v;
                 _ = self.worker.send(Request::Interval(minutes(v)));
             }
+            Setting::Language(v) => c.language = v,
             Setting::ShowOffline(v) => c.show_offline = v,
             Setting::Autostart(v) => {
                 system::set_autostart(v);
@@ -346,7 +615,7 @@ impl App {
             }
             Setting::UnhideAll => c.devices.values_mut().for_each(|p| p.hidden = false),
         }
-        // The action under the pointer now means something else.
+        // A toggle under the pointer now carries the opposite action.
         self.hover = None;
         self.focus = None;
         self.changed();
@@ -357,16 +626,37 @@ fn point(lparam: LPARAM) -> (i32, i32) {
     ((lparam.0 & 0xffff) as i16 as i32, (lparam.0 >> 16 & 0xffff) as i16 as i32)
 }
 
+fn scale(hwnd: HWND) -> f32 {
+    unsafe { GetDpiForWindow(hwnd) as f32 / 96.0 }
+}
+
+fn dips(hwnd: HWND, lparam: LPARAM) -> (f32, f32) {
+    let ((x, y), s) = (point(lparam), scale(hwnd));
+    (x as f32 / s, y as f32 / s)
+}
+
+fn client(hwnd: HWND) -> (i32, i32) {
+    let mut r = RECT::default();
+    unsafe { _ = GetClientRect(hwnd, &mut r) };
+    (r.right, r.bottom)
+}
+
 fn visible(hwnd: HWND) -> bool {
     unsafe { IsWindowVisible(hwnd).as_bool() }
 }
 
+fn timer(hwnd: HWND, id: usize, milliseconds: u32) {
+    unsafe { _ = SetTimer(Some(hwnd), id, milliseconds, None) };
+}
+
+fn stop_timer(hwnd: HWND, id: usize) {
+    unsafe { _ = KillTimer(Some(hwnd), id) };
+}
+
 fn open(hwnd: HWND, view: View) {
     let stale = with(|a| {
-        a.view = view;
-        a.scroll = 0.0;
-        a.hover = None;
-        a.focus = None;
+        a.shown = true;
+        a.show(view);
         a.opened = Instant::now();
         a.autostart = system::autostart();
         a.last_poll.is_none_or(|t| t.elapsed() > Duration::from_secs(20))
@@ -382,28 +672,29 @@ fn open(hwnd: HWND, view: View) {
     unsafe {
         _ = ShowWindow(hwnd, SW_SHOW);
         _ = SetForegroundWindow(hwnd);
-        SetTimer(Some(hwnd), TIMER_REVEAL, 15, None);
     }
+    timer(hwnd, TIMER_REVEAL, 15);
     if stale == Some(true) {
         with(App::poll);
     }
 }
 
 fn close(hwnd: HWND) {
-    unsafe {
-        _ = KillTimer(Some(hwnd), TIMER_REVEAL);
-        _ = ShowWindow(hwnd, SW_HIDE);
-    }
+    stop_timer(hwnd, TIMER_REVEAL);
+    unsafe { _ = ShowWindow(hwnd, SW_HIDE) };
     with(|a| {
         a.finish_rename(true);
         a.canvas = None;
+        a.drag = None;
+        a.shown = false;
         a.closed = Instant::now();
+        a.sync_need();
     });
 }
 
-/// Sizes the panel to its content, anchored to the bottom right of the work area.
-fn fit(hwnd: HWND) {
-    let Some((scale, height)) = with(|a| (a.scale(), a.content_height())) else { return };
+/// Places a window at the bottom right of its monitor, no taller than the work area.
+fn place(hwnd: HWND, height: f32) {
+    let scale = scale(hwnd);
     unsafe {
         let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
         _ = GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut info);
@@ -414,38 +705,59 @@ fn fit(hwnd: HWND) {
         let (x, y) = (area.right - w - margin, area.bottom - h - margin);
         _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE);
     }
-    with(|a| {
-        a.scroll = a.scroll.min(a.max_scroll());
-        a.redraw();
-    });
+}
+
+fn fit(hwnd: HWND) {
+    if let Some(height) = with(|a| a.desired_height()) {
+        place(hwnd, height);
+        with(|a| a.redraw());
+    }
+}
+
+unsafe fn attribute<T>(hwnd: HWND, attribute: DWMWINDOWATTRIBUTE, value: T) {
+    unsafe { _ = DwmSetWindowAttribute(hwnd, attribute, &value as *const T as _, size_of::<T>() as u32) };
 }
 
 fn restyle(hwnd: HWND) {
     let Some((dark, glass)) = with(|a| (a.dark(), a.config.transparency)) else { return };
-    unsafe fn set<T>(hwnd: HWND, attribute: DWMWINDOWATTRIBUTE, value: T) {
-        unsafe { _ = DwmSetWindowAttribute(hwnd, attribute, &value as *const T as _, size_of::<T>() as u32) };
-    }
     unsafe {
         let m = MARGINS { cxLeftWidth: -1, cxRightWidth: -1, cyTopHeight: -1, cyBottomHeight: -1 };
         _ = DwmExtendFrameIntoClientArea(hwnd, &m);
-        set(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, dark as i32);
-        set(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND);
-        set(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, if glass { DWMSBT_TRANSIENTWINDOW } else { DWMSBT_NONE });
+        attribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, dark as i32);
+        attribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND);
+        attribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, if glass { DWMSBT_TRANSIENTWINDOW } else { DWMSBT_NONE });
     }
+}
+
+/// Shows, resizes or hides the alert window to match the pending cards.
+fn show_cards() {
+    let Some((hwnd, alert, height)) = with(|a| (a.hwnd, a.alert, cards::height(&a.cards))) else { return };
+    if height == 0.0 {
+        stop_timer(alert, TIMER_DISMISS);
+        unsafe { _ = ShowWindow(alert, SW_HIDE) };
+        with(|a| a.card_canvas = None);
+        return;
+    }
+    // Never cover a game, a film or a presentation; try again until it ends.
+    let state = unsafe { SHQueryUserNotificationState() };
+    if matches!(state, Ok(QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_PRESENTATION_MODE | QUNS_NOT_PRESENT)) {
+        return timer(hwnd, TIMER_RETRY, 30_000);
+    }
+    with(|a| a.card_canvas = None);
+    place(alert, height);
+    unsafe {
+        attribute(alert, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND);
+        _ = ShowWindow(alert, SW_SHOWNOACTIVATE);
+        _ = InvalidateRect(Some(alert), None, false);
+    }
+    timer(alert, TIMER_DISMISS, 20_000);
 }
 
 fn act(hwnd: HWND, action: Action) {
     match action {
-        Action::Refresh => {
-            with(App::poll);
-        }
-        Action::OpenSettings | Action::Back => {
-            with(|a| {
-                a.view = if action == Action::Back { View::Devices } else { View::Settings };
-                a.scroll = 0.0;
-                a.hover = None;
-                a.focus = None;
-            });
+        Action::Refresh => _ = with(App::poll),
+        Action::Show(view) => {
+            with(|a| a.show(view));
             fit(hwnd);
         }
         Action::Device(id) => device_menu(hwnd, &id),
@@ -454,6 +766,10 @@ fn act(hwnd: HWND, action: Action) {
             restyle(hwnd);
             fit(hwnd);
         }
+        // Moved by dragging or with the arrow keys.
+        Action::Slide(_) => {}
+        Action::Output(id) => _ = with(|a| a.monitor.send(Command::Output(id))),
+        Action::MuteMicrophone(mute) => _ = with(|a| a.monitor.send(Command::MuteMicrophone(mute))),
     }
 }
 
@@ -470,7 +786,7 @@ const ICONS: [(Kind, Label); 7] = [
 ];
 
 fn device_menu(hwnd: HWND, id: &str) {
-    let Some((pinned, t)) = with(|a| (a.config.tray_device.as_deref() == Some(id), a.config.language.text())) else { return };
+    let Some((pinned, t)) = with(|a| (a.config.tray_device.as_deref() == Some(id), a.text())) else { return };
     let choice = unsafe {
         let (Ok(menu), Ok(icons)) = (CreatePopupMenu(), CreatePopupMenu()) else { return };
         for (i, (_, label)) in ICONS.iter().enumerate() {
@@ -487,12 +803,15 @@ fn device_menu(hwnd: HWND, id: &str) {
         track(hwnd, menu)
     };
     with(|a| {
-        let shown = a.config.arrange(&a.store.devices);
+        let shown = a.devices();
         match choice {
             1 => {
+                // Names are edited on the devices tab, where they have room.
+                if a.view != View::Devices {
+                    a.show(View::Devices);
+                }
                 let name = shown.iter().find(|d| d.reading.id == id).map(|d| d.reading.name.clone());
                 a.rename = Some((id.to_string(), name.unwrap_or_default()));
-                a.redraw();
                 return;
             }
             2 => a.config.tray_device = (!pinned).then(|| id.to_string()),
@@ -510,7 +829,7 @@ fn device_menu(hwnd: HWND, id: &str) {
 }
 
 fn tray_menu(hwnd: HWND) {
-    let Some(t) = with(|a| a.config.language.text()) else { return };
+    let Some(t) = with(|a| a.text()) else { return };
     let choice = unsafe {
         let Ok(menu) = CreatePopupMenu() else { return };
         _ = AppendMenuW(menu, MF_STRING, 1, &HSTRING::from(t.open));
@@ -523,7 +842,7 @@ fn tray_menu(hwnd: HWND) {
         track(hwnd, menu)
     };
     match choice {
-        1 => open(hwnd, View::Devices),
+        1 => open(hwnd, View::Summary),
         2 => _ = with(App::poll),
         3 => open(hwnd, View::Settings),
         4 => unsafe { _ = DestroyWindow(hwnd) },
@@ -552,12 +871,14 @@ fn key(hwnd: HWND, key: VIRTUAL_KEY) {
         VK_RETURN if renaming => _ = with(|a| a.finish_rename(true)),
         _ if renaming => {}
         VK_ESCAPE => match with(|a| a.view) {
-            Some(View::Settings) => act(hwnd, Action::Back),
+            Some(View::Settings) => act(hwnd, Action::Show(View::Summary)),
             _ => close(hwnd),
         },
         VK_TAB => _ = with(|a| a.move_focus(unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0)),
-        VK_DOWN => _ = with(|a| a.move_focus(false)),
-        VK_UP => _ = with(|a| a.move_focus(true)),
+        VK_LEFT if with(|a| a.nudge(-5)) == Some(true) => {}
+        VK_RIGHT if with(|a| a.nudge(5)) == Some(true) => {}
+        VK_DOWN | VK_RIGHT => _ = with(|a| a.move_focus(false)),
+        VK_UP | VK_LEFT => _ = with(|a| a.move_focus(true)),
         VK_RETURN | VK_SPACE => {
             if let Some(action) = with(|a| a.focus.clone()).flatten() {
                 act(hwnd, action);
@@ -565,6 +886,16 @@ fn key(hwnd: HWND, key: VIRTUAL_KEY) {
         }
         _ => {}
     }
+}
+
+fn watch_leave(hwnd: HWND) {
+    let mut track = TRACKMOUSEEVENT {
+        cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
+        dwFlags: TME_LEAVE,
+        hwndTrack: hwnd,
+        dwHoverTime: 0,
+    };
+    unsafe { _ = TrackMouseEvent(&mut track) };
 }
 
 extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -576,18 +907,27 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 if visible(hwnd) {
                     close(hwnd);
                 } else if !just_closed {
-                    open(hwnd, View::Devices);
+                    open(hwnd, View::Summary);
                 }
             }
             WM_RBUTTONUP => tray_menu(hwnd),
             _ => {}
         },
-        OPEN => open(hwnd, View::Devices),
+        OPEN => open(hwnd, View::Summary),
         READINGS => {
             let readings = unsafe { Box::from_raw(lparam.0 as *mut Vec<Reading>) };
             with(|a| a.receive(*readings));
             if visible(hwnd) {
                 fit(hwnd);
+            }
+            show_pending();
+        }
+        SNAPSHOT => {
+            let snapshot = unsafe { Box::from_raw(lparam.0 as *mut Snapshot) };
+            let before = with(|a| a.cards.len());
+            with(|a| a.observe(*snapshot));
+            if with(|a| a.cards.len()) > before {
+                show_cards();
             }
         }
         WM_PAINT => {
@@ -599,9 +939,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             let (w, h) = point(lparam);
             with(|a| a.canvas.as_ref().map(|c| c.resize(w as u32, h as u32)));
         }
-        WM_DPICHANGED => {
-            with(|a| a.canvas = None);
-        }
+        WM_DPICHANGED => _ = with(|a| a.canvas = None),
         WM_ACTIVATE if wparam.0 & 0xffff == 0 => {
             if visible(hwnd) {
                 close(hwnd);
@@ -614,22 +952,22 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                     a.reveal() >= 1.0
                 }) == Some(true)
                 {
-                    unsafe { _ = KillTimer(Some(hwnd), TIMER_REVEAL) };
+                    stop_timer(hwnd, TIMER_REVEAL);
                 }
             }
             TIMER_REFRESH => {
-                unsafe { _ = KillTimer(Some(hwnd), TIMER_REFRESH) };
+                stop_timer(hwnd, TIMER_REFRESH);
                 with(App::poll);
+            }
+            TIMER_RETRY => {
+                stop_timer(hwnd, TIMER_RETRY);
+                show_cards();
             }
             _ => {}
         },
-        WM_DEVICECHANGE => {
-            // Connecting one device fires many events; wait for them to settle.
-            unsafe { SetTimer(Some(hwnd), TIMER_REFRESH, 2500, None) };
-        }
-        WM_POWERBROADCAST if wparam.0 as u32 == PBT_APMRESUMEAUTOMATIC => {
-            unsafe { SetTimer(Some(hwnd), TIMER_REFRESH, 5000, None) };
-        }
+        // Connecting one device fires many events; wait for them to settle.
+        WM_DEVICECHANGE => timer(hwnd, TIMER_REFRESH, 2500),
+        WM_POWERBROADCAST if wparam.0 as u32 == PBT_APMRESUMEAUTOMATIC => timer(hwnd, TIMER_REFRESH, 5000),
         WM_SETTINGCHANGE => {
             with(|a| {
                 a.update_tray();
@@ -638,36 +976,46 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         }
         WM_MOUSEMOVE => {
             with(|a| {
-                let hit = a.hit(lparam);
-                a.set_hover(hit);
+                if a.drag.is_some() {
+                    a.drag_to(dips(hwnd, lparam).0);
+                } else {
+                    let hit = a.hit(lparam);
+                    a.set_hover(hit);
+                }
             });
-            let mut track = TRACKMOUSEEVENT {
-                cbSize: size_of::<TRACKMOUSEEVENT>() as u32,
-                dwFlags: TME_LEAVE,
-                hwndTrack: hwnd,
-                dwHoverTime: 0,
-            };
-            unsafe { _ = TrackMouseEvent(&mut track) };
+            watch_leave(hwnd);
         }
-        WM_MOUSELEAVE => {
-            with(|a| a.set_hover(None));
+        WM_MOUSELEAVE => _ = with(|a| a.set_hover(None)),
+        WM_LBUTTONDOWN => {
+            let dragging = with(|a| {
+                a.focus = None;
+                a.drag = a.hit(lparam).filter(|h| matches!(h, Action::Slide(_)));
+                a.drag_to(dips(hwnd, lparam).0);
+                a.drag.is_some()
+            });
+            if dragging == Some(true) {
+                unsafe { SetCapture(hwnd) };
+            }
         }
+        WM_CAPTURECHANGED => _ = with(|a| a.drag = None),
         WM_LBUTTONUP | WM_RBUTTONUP => {
+            if with(|a| a.drag.is_some()) == Some(true) {
+                unsafe { _ = ReleaseCapture() };
+                return LRESULT(0);
+            }
             let hit = with(|a| {
                 a.finish_rename(true);
                 a.hit(lparam)
             });
             if let Some(action) = hit.flatten()
-                && (msg == WM_LBUTTONUP || matches!(action, Action::Device(_))) {
-                    act(hwnd, action);
-                }
+                && (msg == WM_LBUTTONUP || matches!(action, Action::Device(_)))
+            {
+                act(hwnd, action);
+            }
         }
         WM_MOUSEWHEEL => {
-            let delta = (wparam.0 >> 16) as u16 as i16 as f32 / 120.0;
-            with(|a| {
-                a.scroll = (a.scroll - delta * 48.0).clamp(0.0, a.max_scroll());
-                a.redraw();
-            });
+            let notches = (wparam.0 >> 16) as u16 as i16 as f32 / 120.0;
+            with(|a| a.scroll_by(-notches * 56.0));
         }
         WM_KEYDOWN => key(hwnd, VIRTUAL_KEY(wparam.0 as u16)),
         WM_CHAR => {
@@ -687,18 +1035,64 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             unsafe { PostQuitMessage(0) };
         }
         _ => {
-            if with(|a| {
+            let restarted = with(|a| {
                 let restarted = msg == a.taskbar_created;
                 if restarted {
                     a.tray.invalidate();
                     a.update_tray();
                 }
                 restarted
-            }) != Some(true)
-            {
+            });
+            if restarted != Some(true) {
                 return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
             }
         }
+    }
+    LRESULT(0)
+}
+
+fn show_pending() {
+    if with(|a| !a.cards.is_empty()) == Some(true) {
+        show_cards();
+    }
+}
+
+extern "system" fn alert_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    match msg {
+        WM_PAINT => {
+            with(App::paint_cards);
+            unsafe { _ = ValidateRect(Some(hwnd), None) };
+        }
+        WM_ERASEBKGND => return LRESULT(1),
+        WM_MOUSEMOVE => {
+            // Do not disappear while being read.
+            stop_timer(hwnd, TIMER_DISMISS);
+            let changed = with(|a| {
+                let hover = a.card_at(lparam);
+                std::mem::replace(&mut a.card_hover, hover) != hover
+            });
+            if changed == Some(true) {
+                unsafe { _ = InvalidateRect(Some(hwnd), None, false) };
+            }
+            watch_leave(hwnd);
+        }
+        WM_MOUSELEAVE => {
+            with(|a| a.card_hover = None);
+            unsafe { _ = InvalidateRect(Some(hwnd), None, false) };
+            timer(hwnd, TIMER_DISMISS, 8_000);
+        }
+        WM_LBUTTONUP => {
+            let view = with(|a| a.card_at(lparam).and_then(|pick| a.answer(pick))).flatten();
+            show_cards();
+            if let (Some(view), Some(panel)) = (view, with(|a| a.hwnd)) {
+                open(panel, view);
+            }
+        }
+        WM_TIMER if wparam.0 == TIMER_DISMISS => {
+            with(|a| a.cards.clear());
+            show_cards();
+        }
+        _ => return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
     }
     LRESULT(0)
 }
