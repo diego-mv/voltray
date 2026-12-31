@@ -26,11 +26,11 @@ cargo build --release
 3. Commit, then push a tag:
 
    ```
-   git tag v0.3.2
-   git push origin main v0.3.2
+   git tag v<version>
+   git push origin main v<version>
    ```
 
-GitHub Actions then tests, builds and publishes the installer with its SHA-256. It stops if the tag, the program and the changelog do not agree. The download links in the README always point to the latest release.
+GitHub Actions then tests, builds and publishes the installer with its SHA-256. It stops if the tag, the program and the changelog do not agree. The download links in the README always point to the latest release, and installed copies show a notice within a day.
 
 ## Where things are
 
@@ -40,6 +40,7 @@ GitHub Actions then tests, builds and publishes the installer with its SHA-256. 
 | `src/domain.rs`, `src/estimate.rs` | Known devices, alerts and time left |
 | `src/monitor` | Load, network, disks, programs and audio |
 | `src/sensor` | CPU temperature: driver access, service and its installation |
+| `src/update.rs` | Check for a newer release |
 | `src/ui` | Windows and drawing (Direct2D); `panel.rs` has every tab |
 | `installer` | Inno Setup script |
 

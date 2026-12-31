@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.2
+
+- A notice in the summary when there is a new version, with a button to download it. It can be turned off in settings.
+
 ## 0.3.1
 
 First public version.

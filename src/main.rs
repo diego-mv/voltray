@@ -10,11 +10,13 @@ mod sensor;
 mod sources;
 mod system;
 mod ui;
+mod update;
 
 fn main() {
     match std::env::args().nth(1).as_deref() {
         // Writes to a redirected or piped stdout; a GUI process has no console.
         Some("--probe") => probe(),
+        Some("--check-update") => std::process::exit(update::check()),
         Some("--sensor") => sensor::serve(),
         Some("--sensor-enable") => finish(sensor::enable()),
         Some("--sensor-remove") => finish(sensor::remove()),

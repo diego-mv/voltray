@@ -13,6 +13,7 @@ use crate::config::{Config, Theme, TrayStyle};
 use crate::domain::{Device, HEAT_MINUTES, Heat, Kind, Reading, Store, now};
 use crate::i18n::{Chip, Text};
 use crate::monitor::{self, Command, Need, Snapshot};
+use crate::update::{self, Version};
 use crate::{sensor, system};
 use canvas::Canvas;
 use cards::{Answer, Card, Pick, Subject};
@@ -44,6 +45,7 @@ const OPEN: u32 = WM_APP + 3;
 const SNAPSHOT: u32 = WM_APP + 4;
 /// The sensor was set up or removed. The exit code comes in the message.
 const SENSOR: u32 = WM_APP + 5;
+const UPDATE: u32 = WM_APP + 6;
 const TIMER_REVEAL: usize = 1;
 const TIMER_REFRESH: usize = 2;
 /// Alerts held back while a full-screen program runs.
@@ -52,6 +54,7 @@ const TIMER_DISMISS: usize = 4;
 const REVEAL: f32 = 0.28;
 const MARGIN: i32 = 12;
 const HISTORY: Duration = Duration::from_secs(60);
+const HOUR: Duration = Duration::from_secs(3600);
 
 enum Request {
     Poll,
@@ -98,6 +101,8 @@ struct App {
     autostart: bool,
     sensor: bool,
     sensor_busy: bool,
+    update: Option<Version>,
+    next_check: Instant,
 }
 
 thread_local! {
@@ -186,6 +191,8 @@ pub fn run(poll: fn() -> Vec<Reading>, config: Config) -> Result<()> {
             autostart: false,
             sensor: false,
             sensor_busy: false,
+            update: None,
+            next_check: start,
         };
         APP.with(|a| *a.borrow_mut() = Some(app));
         with(App::update_tray);
@@ -279,6 +286,25 @@ impl App {
         self.config.save_devices(&self.store);
         self.check_batteries();
         self.update_tray();
+        self.check_updates();
+    }
+
+    /// Once a day. It runs after a poll, so it needs no timer of its own.
+    fn check_updates(&mut self) {
+        if !self.config.updates || self.config.ephemeral || Instant::now() < self.next_check {
+            return;
+        }
+        // Sooner when it fails: right after signing in there may be no network yet.
+        self.next_check = Instant::now() + HOUR;
+        let target = self.hwnd.0 as isize;
+        std::thread::spawn(move || update::latest().map(|version| post(target, UPDATE, version)));
+    }
+
+    fn updates_checked(&mut self, latest: Version) {
+        if self.config.updates {
+            self.next_check = Instant::now() + 24 * HOUR;
+            self.update = Some(latest).filter(|v| *v > Version::current());
+        }
     }
 
     fn check_batteries(&mut self) {
@@ -406,7 +432,7 @@ impl App {
 
     fn desired_height(&self) -> f32 {
         match self.view {
-            View::Summary => panel::summary_height(&self.config, &self.devices()),
+            View::Summary => panel::summary_height(&self.config, &self.devices(), self.update.is_some()),
             _ => panel::TALL,
         }
     }
@@ -466,6 +492,7 @@ impl App {
             minutes_since_poll: self.last_poll.map(|t| t.elapsed().as_secs() / 60),
             autostart: self.autostart,
             sensor: self.sensor,
+            update: self.update,
             reveal: self.reveal(),
             scroll: self.scroll,
             height: h as f32 / scale,
@@ -635,6 +662,12 @@ impl App {
                 system::set_autostart(v);
                 self.autostart = system::autostart();
             }
+            Setting::Updates(v) => {
+                c.updates = v;
+                self.update = None;
+                self.next_check = Instant::now();
+                self.check_updates();
+            }
             // Handled by `ask_sensor`: it needs a dialog and elevation.
             Setting::CpuTemperature(_) => {}
             Setting::UnhideAll => c.devices.values_mut().for_each(|p| p.hidden = false),
@@ -798,6 +831,7 @@ fn act(hwnd: HWND, action: Action) {
         Action::Slide(_) => {}
         Action::Output(id) => _ = with(|a| a.monitor.send(Command::Output(id))),
         Action::MuteMicrophone(mute) => _ = with(|a| a.monitor.send(Command::MuteMicrophone(mute))),
+        Action::Update => update::open_page(),
     }
 }
 
@@ -985,6 +1019,13 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 fit(hwnd);
             }
             show_pending();
+        }
+        UPDATE => {
+            let latest = unsafe { Box::from_raw(lparam.0 as *mut Version) };
+            with(|a| a.updates_checked(*latest));
+            if visible(hwnd) {
+                fit(hwnd);
+            }
         }
         SENSOR => sensor_changed(hwnd, wparam.0 as u32, lparam.0 != 0),
         SNAPSHOT => {

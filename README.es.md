@@ -27,7 +27,9 @@
 
 Descarga la [última versión](../../releases/latest) y ábrela. Reemplaza a la anterior y conserva tus ajustes.
 
-Para enterarte de las versiones nuevas, usa **Watch → Custom → Releases** al inicio de esta página. Voltray no se actualiza solo.
+Voltray te avisa cuando hay una versión nueva: aparece un aviso en la pestaña **Resumen**, con un botón que abre la página de descarga. Nunca descarga ni instala nada por su cuenta. Para desactivarlo, ve a **Ajustes → Buscar actualizaciones**.
+
+La versión 0.3.1 no tiene este aviso, así que actualízala a mano una vez.
 
 ## Qué hace
 
@@ -93,7 +95,7 @@ Los AirPods anuncian su batería sin decir de quién son, así que pueden aparec
 <details>
 <summary><b>¿Envía mis datos a algún lado?</b></summary>
 
-No. No hay cuentas, estadísticas ni publicidad. Voltray usa internet para dos cosas: un ping a `1.1.1.1` mientras la sección de red está en pantalla, y la descarga de PawnIO si activas la temperatura del CPU.
+No. No hay cuentas, estadísticas ni publicidad. Voltray usa internet para tres cosas: preguntar a GitHub una vez por día cuál es la última versión, algo que puedes desactivar; un ping a `1.1.1.1` mientras la sección de red está en pantalla; y la descarga de PawnIO si activas la temperatura del CPU.
 </details>
 
 <details>

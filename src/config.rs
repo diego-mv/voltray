@@ -68,6 +68,8 @@ pub struct Config {
     pub heat_at: u8,
     pub refresh_minutes: u32,
     pub show_offline: bool,
+    /// Ask GitHub once a day for a newer version.
+    pub updates: bool,
     pub summary: Summary,
     /// Device ids in display order. Unlisted devices follow.
     pub order: Vec<String>,
@@ -100,6 +102,7 @@ impl Default for Config {
             heat_at: 85,
             refresh_minutes: 5,
             show_offline: true,
+            updates: true,
             summary: Summary::default(),
             order: vec![],
             devices: BTreeMap::new(),
@@ -223,7 +226,7 @@ mod tests {
         c.prefs("bt:1").icon = Some(Kind::Earbuds);
         assert_eq!(toml::from_str::<Config>(&toml::to_string_pretty(&c).unwrap()).unwrap(), c);
         let partial: Config = toml::from_str("compact = true").unwrap();
-        assert!(partial.compact && partial.alert_at == 20);
+        assert!(partial.compact && partial.alert_at == 20 && partial.updates);
     }
 
     #[test]

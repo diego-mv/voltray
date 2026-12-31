@@ -6,6 +6,7 @@ use super::theme::{ACCENTS, Palette, accent};
 use crate::config::{Config, Layout, Theme, TrayStyle};
 use crate::domain::{Device, Link, Slot};
 use crate::i18n::{Language, Text};
+use crate::update::Version;
 use crate::monitor::Snapshot;
 use Align::{Center, Left, Right};
 use Weight::{Medium, Normal, Strong};
@@ -38,6 +39,8 @@ pub enum Action {
     Slide(Slider),
     Output(String),
     MuteMicrophone(bool),
+    /// Opens the download page of the newer version.
+    Update,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -69,6 +72,7 @@ pub enum Setting {
     Language(Language),
     ShowOffline(bool),
     Autostart(bool),
+    Updates(bool),
     CpuTemperature(bool),
     UnhideAll,
 }
@@ -133,6 +137,8 @@ pub struct Scene<'a> {
     pub minutes_since_poll: Option<u64>,
     pub autostart: bool,
     pub sensor: bool,
+    /// Newer version that can be downloaded.
+    pub update: Option<Version>,
     /// Opening animation progress, 0 to 1.
     pub reveal: f32,
     pub scroll: f32,
@@ -141,7 +147,7 @@ pub struct Scene<'a> {
 }
 
 /// Height that shows the whole summary, matching what `Scene::summary` draws.
-pub fn summary_height(config: &Config, devices: &[Device]) -> f32 {
+pub fn summary_height(config: &Config, devices: &[Device], update: bool) -> f32 {
     let online: Vec<&Device> = devices.iter().filter(|d| d.online).collect();
     let on = config.summary;
     let mut blocks = Vec::new();
@@ -164,6 +170,9 @@ pub fn summary_height(config: &Config, devices: &[Device]) -> f32 {
     if blocks.is_empty() {
         blocks.push(EMPTY);
     }
+    if update {
+        blocks.push(UPDATE);
+    }
     TOP + 2.0 * PAD + blocks.iter().sum::<f32>() + gap(config) * (blocks.len() - 1) as f32
 }
 
@@ -171,6 +180,7 @@ const EMPTY: f32 = 76.0;
 const PERFORMANCE: f32 = 109.0;
 const NETWORK: f32 = 61.0;
 const VOLUME: f32 = 74.0;
+const UPDATE: f32 = 52.0;
 
 fn gap(config: &Config) -> f32 {
     if config.compact { 8.0 } else { 14.0 }
@@ -361,6 +371,9 @@ impl Draw<'_> {
 
     fn summary(&mut self) {
         let on = self.s.config.summary;
+        if let Some(version) = self.s.update {
+            self.update(version);
+        }
         if on.batteries {
             let online: Vec<&Device> = self.s.devices.iter().filter(|d| d.online).collect();
             match self.s.config.layout {
@@ -381,6 +394,15 @@ impl Draw<'_> {
         if !(on.batteries || on.performance || on.network || on.audio) {
             self.message(self.t.summary_empty, "");
         }
+    }
+
+    fn update(&mut self, version: Version) {
+        let (c, t) = (self.c, self.t);
+        let r = self.card(UPDATE);
+        let w = c.width(t.download, 14.0, Strong).ceil() + 28.0;
+        let text = Rect::new(r.x + 14.0, r.y, r.w - w - 34.0, r.h);
+        c.text(&(t.update_available)(&version.to_string()), text, 14.0, Medium, Left, self.p.text);
+        self.button(Rect::new(r.right() - w - 10.0, r.y + 10.0, w, 32.0), t.download, true, Action::Update);
     }
 
     fn tiles(&mut self, online: &[&Device]) {
@@ -895,6 +917,7 @@ fn settings(c: &Config, t: &'static Text, autostart: bool, sensor: bool) -> Vec<
         ),
         (t.show_offline, Toggle(c.show_offline, Setting::ShowOffline(!c.show_offline))),
         (t.autostart, Toggle(autostart, Setting::Autostart(!autostart))),
+        (t.updates, Toggle(c.updates, Setting::Updates(!c.updates))),
         (t.cpu_temperature, Toggle(sensor, Setting::CpuTemperature(!sensor))),
     ];
     if c.devices.values().any(|p| p.hidden) {

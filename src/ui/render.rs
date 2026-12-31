@@ -11,6 +11,7 @@ use crate::config::{Config, Layout};
 use crate::domain::{Store, now};
 use crate::i18n::{Chip, Language};
 use crate::monitor::*;
+use crate::update::Version;
 use std::path::Path;
 use windows::Win32::Foundation::{COLORREF, RECT};
 use windows::Win32::Graphics::Gdi::*;
@@ -25,6 +26,7 @@ pub fn render(folder: &Path, language: Language) {
     let light = Config { layout: Layout::List, ..config.clone() };
     let shots = [
         ("1-summary", View::Summary, &config, true),
+        ("1b-update", View::Summary, &config, true),
         ("2-devices", View::Devices, &config, true),
         ("3-system", View::System, &config, true),
         ("4-audio", View::Audio, &config, true),
@@ -36,7 +38,8 @@ pub fn render(folder: &Path, language: Language) {
     ];
     for (name, view, config, dark) in shots {
         let devices = config.arrange(&store.devices);
-        let height = if view == View::Summary { panel::summary_height(config, &devices) } else { panel::TALL };
+        let update = (name == "1b-update").then(Version::current);
+        let height = if view == View::Summary { panel::summary_height(config, &devices, update.is_some()) } else { panel::TALL };
         let live = snapshot(language);
         let history = history();
         let scene = Scene {
@@ -54,8 +57,9 @@ pub fn render(folder: &Path, language: Language) {
             minutes_since_poll: Some(2),
             autostart: true,
             sensor: true,
+            update,
             reveal: 1.0,
-            scroll: if name == "8b-settings-end" { 167.0 } else { 0.0 },
+            scroll: if name == "8b-settings-end" { 209.0 } else { 0.0 },
             height,
             now: now(),
         };
