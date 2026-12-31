@@ -6,6 +6,12 @@ Click the tray icon to open the panel. Click a device to rename it, change its i
 
 The tray icon shows the most urgent fact: a high temperature, then a low battery, then a bolt while something charges, then the device you chose.
 
+## Install
+
+Run `VoltraySetup.exe`. It installs for the current user, without administrator rights, in English or Spanish. It needs 64-bit Windows 10 (1809) or later; the look is made for Windows 11. The installer is not signed, so Windows may show a warning the first time.
+
+Uninstall it from Windows settings. That also removes the CPU temperature service and its driver, and keeps your settings in `%APPDATA%\voltray`.
+
 ## Panel
 
 - **Summary**: batteries, processor, graphics, memory, network and volume. Choose the sections in settings.
@@ -55,7 +61,7 @@ cargo test
 cargo build --release
 ```
 
-`target\release\voltray.exe` is self-contained: copy it to a permanent folder before turning on "Start with Windows".
+`target\release\voltray.exe` is self-contained. To package it, install [Inno Setup 6](https://jrsoftware.org/isinfo.php) and run `iscc installer\voltray.iss`, which writes `target\installer\VoltraySetup.exe`. For a new version, change the number in `Cargo.toml` and `assets/voltray.rc`.
 
 ## Adding a language
 

@@ -2,6 +2,7 @@
 //! Voltray that `setup` starts, so Windows asks for permission once.
 
 use super::NAME;
+use super::chip::DEVICE;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -33,13 +34,9 @@ pub enum Failure {
 }
 
 pub fn installed() -> bool {
-    exists(NAME)
-}
-
-fn exists(service: &str) -> bool {
     unsafe {
         let Ok(manager) = OpenSCManagerW(None, None, SC_MANAGER_CONNECT) else { return false };
-        let service = OpenServiceW(manager, &HSTRING::from(service), SERVICE_QUERY_STATUS);
+        let service = OpenServiceW(manager, &HSTRING::from(NAME), SERVICE_QUERY_STATUS);
         if let Ok(service) = service {
             _ = CloseServiceHandle(service);
         }
@@ -84,13 +81,18 @@ fn folder() -> Option<PathBuf> {
 pub fn enable() -> Result<(), Failure> {
     let folder = folder().ok_or(Failure::Files)?;
     std::fs::create_dir_all(&folder).map_err(|_| Failure::Files)?;
-    if !exists("PawnIO") {
+    if !driver_running() {
         install_driver(&folder)?;
     }
     delete_service();
     let exe = folder.join("voltray-sensor.exe");
     std::env::current_exe().and_then(|me| std::fs::copy(me, &exe)).map_err(|_| Failure::Files)?;
     create_service(&exe).map_err(|_| Failure::Service)
+}
+
+/// Asks for the device itself: a removed driver stays listed as a service until a restart.
+fn driver_running() -> bool {
+    std::fs::File::open(DEVICE).is_ok()
 }
 
 fn install_driver(folder: &Path) -> Result<(), Failure> {

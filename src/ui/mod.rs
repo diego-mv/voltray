@@ -93,6 +93,8 @@ struct App {
     scroll: f32,
     opened: Instant,
     closed: Instant,
+    /// Transparency is on and Windows supports it.
+    glass: bool,
     autostart: bool,
     sensor: bool,
     sensor_busy: bool,
@@ -180,6 +182,7 @@ pub fn run(poll: fn() -> Vec<Reading>, config: Config) -> Result<()> {
             scroll: 0.0,
             opened: start,
             closed: start,
+            glass: false,
             autostart: false,
             sensor: false,
             sensor_busy: false,
@@ -449,7 +452,7 @@ impl App {
             view: self.view,
             config: &self.config,
             text: self.text(),
-            palette: self.palette(self.config.transparency),
+            palette: self.palette(self.glass),
             devices: &devices,
             live: &self.live,
             history: &history,
@@ -733,8 +736,8 @@ fn fit(hwnd: HWND) {
     }
 }
 
-unsafe fn attribute<T>(hwnd: HWND, attribute: DWMWINDOWATTRIBUTE, value: T) {
-    unsafe { _ = DwmSetWindowAttribute(hwnd, attribute, &value as *const T as _, size_of::<T>() as u32) };
+unsafe fn attribute<T>(hwnd: HWND, attribute: DWMWINDOWATTRIBUTE, value: T) -> bool {
+    unsafe { DwmSetWindowAttribute(hwnd, attribute, &value as *const T as _, size_of::<T>() as u32) }.is_ok()
 }
 
 fn restyle(hwnd: HWND) {
@@ -744,7 +747,9 @@ fn restyle(hwnd: HWND) {
         _ = DwmExtendFrameIntoClientArea(hwnd, &m);
         attribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, dark as i32);
         attribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND);
-        attribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, if glass { DWMSBT_TRANSIENTWINDOW } else { DWMSBT_NONE });
+        // Windows 10 has no backdrop; without it a translucent panel would be hard to read.
+        let blurred = attribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, if glass { DWMSBT_TRANSIENTWINDOW } else { DWMSBT_NONE });
+        with(|a| a.glass = glass && blurred);
     }
 }
 

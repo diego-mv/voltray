@@ -10,7 +10,7 @@ use windows::Win32::System::IO::DeviceIoControl;
 use windows::Win32::System::Threading::{CreateMutexW, ReleaseMutex, WaitForSingleObject};
 use windows::core::{PCWSTR, w};
 
-const DEVICE: &str = r"\\.\GLOBALROOT\Device\PawnIO";
+pub const DEVICE: &str = r"\\.\GLOBALROOT\Device\PawnIO";
 const LOAD: u32 = control_code(0x821);
 const EXECUTE: u32 = control_code(0x841);
 
