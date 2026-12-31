@@ -1,0 +1,28 @@
+[package]
+name = "voltray"
+version = "0.1.0"
+edition = "2024"
+description = "Lightweight battery monitor for wireless devices in the Windows tray"
+
+[dependencies]
+hidapi = { version = "2.6", default-features = false, features = ["windows-native"] }
+serde = { version = "1", features = ["derive"] }
+toml = "1.2"
+
+[dependencies.windows]
+version = "0.101"
+features = [
+  "Devices_Bluetooth_Advertisement",
+  "Foundation",
+  "Storage_Streams",
+  "Win32_Devices_DeviceAndDriverInstallation",
+  "Win32_Devices_Properties",
+  "Win32_Foundation",
+]
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
