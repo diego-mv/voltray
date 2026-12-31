@@ -1,10 +1,12 @@
+<img src="assets/voltray.svg" width="72" alt="">
+
 # Voltray
 
 A lightweight Windows 11 tray app that shows the battery level of your wireless devices, along with system load, network and audio controls.
 
 Click the tray icon to open the panel. Click a device to rename it, change its icon, reorder it, hide it or pin it to the tray. Right-click the tray icon to refresh, open settings or quit.
 
-The tray icon shows the most urgent fact: a high temperature, then a low battery, then a bolt while something charges, then the device you chose.
+The tray icon shows the most urgent fact: a high temperature, then a low battery, then a bolt while something charges, then the device you chose, or just the logo.
 
 ## Install
 

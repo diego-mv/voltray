@@ -94,10 +94,11 @@ pub fn render(folder: &Path) {
             (Face::Battery(60), accent),
             (Face::Text("87°".into()), theme::warn(dark)),
             (Face::Bolt, theme::charge(dark)),
+            (Face::Logo { dark }, ink),
         ]
         .map(|(face, fill)| (face, fill, ink))
     };
-    let (w, h) = (400, 240);
+    let (w, h) = (448, 240);
     let icons = |dc| unsafe {
         for (row, dark) in [true, false].into_iter().enumerate() {
             let brush = CreateSolidBrush(COLORREF(if dark { 0x231f1c } else { 0xf4f1ee }));

@@ -1,6 +1,6 @@
 //! Draws the panel and records what can be clicked. Holds no window state.
 
-use super::canvas::{Align, Canvas, Color, Rect, Weight};
+use super::canvas::{Align, Canvas, Color, Rect, Weight, rgb};
 use super::icons;
 use super::theme::{ACCENTS, Palette, accent};
 use crate::config::{Config, Layout, Theme, TrayStyle};
@@ -218,7 +218,8 @@ struct Draw<'a> {
 impl Draw<'_> {
     fn header(&mut self) {
         let (c, p, t, view) = (self.c, self.p, self.t, self.s.view);
-        c.text("Voltray", Rect::new(20.0, 16.0, 140.0, 40.0), 18.0, Strong, Left, p.text);
+        self.logo(18.0, 27.0, 18.0);
+        c.text("Voltray", Rect::new(46.0, 16.0, 140.0, 40.0), 18.0, Strong, Left, p.text);
         let status = match self.s.minutes_since_poll {
             _ if self.s.polling => t.updating.to_string(),
             Some(0) => t.just_now.to_string(),
@@ -252,6 +253,27 @@ impl Draw<'_> {
             x += r.w + 4.0;
         }
         c.fill(Rect::new(0.0, TOP - 1.0, WIDTH, 1.0), 0.0, p.line);
+    }
+
+    /// The mark in its own colors, `height` tall.
+    fn logo(&self, x: f32, y: f32, height: f32) {
+        let (left, top, tall) = (146.3, 180.0, 670.0);
+        let k = height / tall;
+        let (x, y) = (x - left * k, y - top * k);
+        let at = |from: Rect| Rect::new(x + from.x * k, y + from.y * k, from.w * k, from.h * k);
+        let (gap, end) = icons::LOGO_GAP;
+        let dark = self.p.dark;
+        let gray = rgb(if dark { 0x8a949f } else { 0x7a848f }, 1.0);
+        let blue = rgb(if dark { 0x5bb0ff } else { 0x0063b8 }, 1.0);
+        for (part, color) in [
+            (Rect::new(0.0, 0.0, 512.0, gap), gray),
+            (Rect::new(0.0, end, 512.0, 1024.0 - end), blue),
+            (Rect::new(512.0, 0.0, 512.0, 1024.0), blue),
+        ] {
+            self.c.clip(at(part));
+            self.c.icon(icons::LOGO, x, y, 24.0 * k, color, 0.0);
+            self.c.unclip();
+        }
     }
 
     fn hovered(&self, action: &Action) -> bool {
@@ -806,7 +828,7 @@ impl Draw<'_> {
         for (name, ..) in ACCENTS {
             let o = Rect::new(x, r.y + 5.0, 32.0, 32.0);
             let action = Action::Set(Setting::Accent(name));
-            c.fill(o.inset(6.0), 10.0, crate::ui::canvas::rgb(accent(name, p.dark), 1.0));
+            c.fill(o.inset(6.0), 10.0, rgb(accent(name, p.dark), 1.0));
             if name == "system" {
                 // Marks the color that follows Windows.
                 c.icon(icons::MONITOR, o.x + 10.5, o.y + 10.5, 11.0, p.background_solid(), 2.6);
@@ -857,7 +879,7 @@ fn settings(c: &Config, t: &'static Text, autostart: bool, sensor: bool) -> Vec<
             t.tray_icon,
             choice(
                 c.tray_style,
-                &[(t.ring, TrayStyle::Ring), (t.number, TrayStyle::Number), (t.battery, TrayStyle::Battery)],
+                &[(t.ring, TrayStyle::Ring), (t.number, TrayStyle::Number), (t.battery, TrayStyle::Battery), ("Logo", TrayStyle::Logo)],
                 Setting::TrayStyle,
             ),
         ),

@@ -30,6 +30,7 @@ pub enum TrayStyle {
     Ring,
     Number,
     Battery,
+    Logo,
 }
 
 /// Sections of the summary tab.

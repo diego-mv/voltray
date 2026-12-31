@@ -21,6 +21,7 @@ DisableReadyPage=yes
 ShowLanguageDialog=auto
 WizardStyle=modern dynamic
 SetupIconFile=..\assets\voltray.ico
+WizardSmallImageFile=..\assets\installer.png
 UninstallDisplayIcon={app}\voltray.exe
 OutputDir=..\target\installer
 OutputBaseFilename=VoltraySetup

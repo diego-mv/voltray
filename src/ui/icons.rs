@@ -8,6 +8,10 @@ pub const BOLT: &str = "M13 2L5 14h6l-1 8 8-12h-6z";
 pub const HEAT: &str = "M10 13.5V5a2 2 0 0 1 4 0v8.5a4 4 0 1 1-4 0zM12 9v8";
 pub const MONITOR: &str = "M3 5h18v11H3zM9 20h6M12 16v4";
 
+/// The brand mark, on its own 1024 grid. The left arm is split between `LOGO_GAP`.
+pub const LOGO: &str = "M146.3 249.3A48 48 0 0 1 189.4 180.0L281.0 180.0A48 48 0 0 1 324.8 208.2L493.8 581.7A20 20 0 0 0 530.2 581.7L699.2 208.2A48 48 0 0 1 743.0 180.0L834.6 180.0A48 48 0 0 1 877.7 249.3L593.2 823.3A48 48 0 0 1 550.2 850.0L473.8 850.0A48 48 0 0 1 430.8 823.3Z";
+pub const LOGO_GAP: (f32, f32) = (393.0, 415.0);
+
 pub fn device(kind: Kind) -> &'static str {
     match kind {
         Kind::Mouse => "M12 3a6 6 0 0 1 6 6v6a6 6 0 0 1-12 0V9a6 6 0 0 1 6-6zM12 7v3",

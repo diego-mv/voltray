@@ -6,7 +6,8 @@ use windows::Win32::Foundation::{COLORREF, HWND, RECT};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows::core::w;
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::core::{PCWSTR, w};
 
 pub const MESSAGE: u32 = WM_APP + 1;
 
@@ -16,6 +17,8 @@ pub enum Face {
     Battery(u8),
     Text(String),
     Bolt,
+    /// For a dark or a light taskbar.
+    Logo { dark: bool },
 }
 
 #[derive(Clone, PartialEq)]
@@ -93,12 +96,25 @@ fn copy(target: &mut [u16], text: &str) {
     target[end] = 0;
 }
 
+/// Drawn by the designer for each size, and stored in the program's resources.
+fn logo(dark: bool, size: i32) -> Option<HICON> {
+    let id = PCWSTR(if dark { 2 } else { 3 } as *const u16);
+    unsafe {
+        let instance = GetModuleHandleW(None).ok()?.into();
+        LoadImageW(Some(instance), id, IMAGE_ICON, size, size, LR_DEFAULTCOLOR).ok().map(|h| HICON(h.0))
+    }
+}
+
 pub fn make_icon(look: &Look) -> Option<HICON> {
+    if let Face::Logo { dark } = look.face {
+        return logo(dark, look.size);
+    }
     let coverage = match &look.face {
         Face::Text(text) => letters(look.size, text)?,
         Face::Battery(level) => sample(look.size, |x, y| battery(x, y, *level)),
         Face::Ring(level) => sample(look.size, |x, y| ring(x, y, *level)),
         Face::Bolt => sample(look.size, bolt),
+        Face::Logo { .. } => return None,
     };
     unsafe {
         let (color, bits) = bitmap(look.size, look.size)?;

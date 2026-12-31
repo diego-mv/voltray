@@ -373,19 +373,22 @@ impl App {
             TrayStyle::Ring => Face::Ring(d.reading.level),
             TrayStyle::Number => Face::Text(d.reading.level.to_string()),
             TrayStyle::Battery => Face::Battery(d.reading.level),
+            TrayStyle::Logo => Face::Logo { dark },
         };
         let accent = theme::accent(&self.config.accent, dark);
         // The most urgent fact wins.
         let (face, fill) = if let Some(t) = self.hot {
             (Face::Text(format!("{t:.0}°")), theme::warn(dark))
         } else if let Some(d) = low {
-            (style(d), theme::warn(dark))
+            // The logo has no level, so a low battery shows as a ring.
+            let face = if self.config.tray_style == TrayStyle::Logo { Face::Ring(d.reading.level) } else { style(d) };
+            (face, theme::warn(dark))
         } else if devices.iter().any(|d| d.online && d.reading.charging) {
             (Face::Bolt, theme::charge(dark))
         } else if let Some(d) = shown {
             (style(d), if self.config.tray_style == TrayStyle::Number { ink } else { accent })
         } else {
-            (Face::Ring(0), ink)
+            (Face::Logo { dark }, ink)
         };
         let size = unsafe { GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForSystem()) };
         let lines: Vec<String> = devices
