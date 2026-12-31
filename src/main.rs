@@ -9,6 +9,7 @@ mod monitor;
 mod screens;
 mod sensor;
 mod shortcuts;
+mod sign;
 mod sources;
 mod system;
 mod ui;

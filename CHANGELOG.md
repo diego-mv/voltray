@@ -5,6 +5,9 @@
 - Brightness of external monitors in the summary, with a guide for those that do not answer.
 - Shortcuts to your programs and folders in the summary.
 - Both can be turned off in settings.
+- New tray icon: the V fills with the lowest battery and turns green when everything is charging. A low battery or a high temperature shows its number.
+- The tray icon adapts to light, accent-colored and high contrast taskbars, and to the display scale.
+- The tooltip lists the lowest battery first.
 
 ## 0.3.2
 

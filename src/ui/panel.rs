@@ -1135,7 +1135,7 @@ fn settings(c: &Config, t: &'static Text, autostart: bool, sensor: bool) -> Vec<
             t.tray_icon,
             choice(
                 c.tray_style,
-                &[(t.ring, TrayStyle::Ring), (t.number, TrayStyle::Number), (t.battery, TrayStyle::Battery), ("Logo", TrayStyle::Logo)],
+                &[("Logo", TrayStyle::Logo), (t.ring, TrayStyle::Ring), (t.number, TrayStyle::Number), (t.battery, TrayStyle::Battery)],
                 Setting::TrayStyle,
             ),
         ),

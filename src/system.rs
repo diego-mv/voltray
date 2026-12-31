@@ -25,6 +25,23 @@ pub fn taskbar_is_dark() -> bool {
     read_dword(PERSONALIZE, w!("SystemUsesLightTheme")) != Some(1)
 }
 
+pub fn taskbar_has_accent() -> bool {
+    read_dword(PERSONALIZE, w!("ColorPrevalence")) == Some(1)
+}
+
+/// Text color of the high contrast theme as 0xRRGGBB, when one is active.
+pub fn high_contrast() -> Option<u32> {
+    use windows::Win32::Graphics::Gdi::{COLOR_WINDOWTEXT, GetSysColor};
+    use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
+    use windows::Win32::UI::WindowsAndMessaging::{SPI_GETHIGHCONTRAST, SystemParametersInfoW};
+    let mut info = HIGHCONTRASTW { cbSize: size_of::<HIGHCONTRASTW>() as u32, ..Default::default() };
+    unsafe {
+        SystemParametersInfoW(SPI_GETHIGHCONTRAST, info.cbSize, Some(&mut info as *mut _ as _), Default::default()).ok()?;
+        let color = GetSysColor(COLOR_WINDOWTEXT);
+        info.dwFlags.contains(HCF_HIGHCONTRASTON).then_some((color & 0xff) << 16 | (color & 0xff00) | (color >> 16 & 0xff))
+    }
+}
+
 /// Windows accent color as 0xRRGGBB.
 pub fn accent() -> u32 {
     // Stored as 0xAABBGGRR.

@@ -40,7 +40,7 @@ La versión 0.3.1 no tiene este aviso, así que actualízala a mano una vez.
 | **Sistema** | La actividad del último minuto, los programas que más consumen y el espacio libre en los discos. |
 | **Audio** | Dispositivo de salida, volumen de cada app y silencio del micrófono para todo el sistema. |
 
-- **Ícono útil.** Muestra el nivel de batería y cambia cuando algo necesita atención: temperatura alta, batería baja o carga.
+- **Ícono útil.** La V se llena según tu batería más baja, y se pone verde cuando todo está cargando. Si queda poca batería o el PC está caliente, muestra el número. También puedes elegir anillo, batería o número.
 - **Accesos.** Hasta 11 programas, archivos o carpetas, a un clic. Agrégalos con **+**; con clic derecho puedes moverlos o quitarlos.
 - **Brillo.** Un control por cada monitor externo que lo permita, sin buscar sus botones.
 - **Avisos que esperan.** Los de batería baja y temperatura alta no tapan los juegos en pantalla completa. Puedes posponerlos o silenciarlos por el día.

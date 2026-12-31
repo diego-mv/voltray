@@ -27,10 +27,10 @@ pub enum Layout {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TrayStyle {
-    #[default]
     Ring,
     Number,
     Battery,
+    #[default]
     Logo,
 }
 
@@ -104,7 +104,7 @@ impl Default for Config {
             layout: Layout::Tiles,
             compact: false,
             transparency: true,
-            tray_style: TrayStyle::Ring,
+            tray_style: TrayStyle::Logo,
             tray_device: None,
             alert_at: 20,
             heat_at: 85,
@@ -222,12 +222,6 @@ impl Config {
             self.shortcuts.swap(from, to);
         }
     }
-
-    /// Device represented by the tray icon.
-    pub fn tray_pick<'a>(&self, visible: &'a [Device]) -> Option<&'a Device> {
-        let pinned = self.tray_device.as_ref().and_then(|id| visible.iter().find(|d| d.reading.id == *id && d.online));
-        pinned.or_else(|| visible.iter().filter(|d| d.online).min_by_key(|d| d.reading.level))
-    }
 }
 
 #[cfg(test)]
@@ -296,16 +290,5 @@ mod tests {
     fn settings_from_older_versions_show_the_new_sections() {
         let c: Config = toml::from_str("[summary]\naudio = false").unwrap();
         assert!(!c.summary.audio && c.summary.brightness && c.summary.shortcuts && c.shortcuts.is_empty());
-    }
-
-    #[test]
-    fn tray_shows_the_pinned_device_or_the_lowest() {
-        let mut c = Config::default();
-        let mut visible = vec![device("a", 80), device("b", 20)];
-        assert_eq!(c.tray_pick(&visible).unwrap().reading.id, "b");
-        c.tray_device = Some("a".into());
-        assert_eq!(c.tray_pick(&visible).unwrap().reading.id, "a");
-        visible[0].online = false;
-        assert_eq!(c.tray_pick(&visible).unwrap().reading.id, "b");
     }
 }

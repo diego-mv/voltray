@@ -40,7 +40,7 @@ Version 0.3.1 does not have this notice, so update it by hand once.
 | **System** | The last minute of activity, the programs that use the most and free disk space. |
 | **Audio** | Output device, volume of each app and a microphone mute for the whole system. |
 
-- **Useful tray icon.** It shows a battery level, and changes when something needs attention: high temperature, low battery or charging.
+- **Useful tray icon.** The V fills with your lowest battery, and turns green when everything is charging. If a battery is low or the PC is hot, it shows the number. You can also choose a ring, a battery or a number.
 - **Shortcuts.** Up to 11 programs, files or folders, one click away. Add them with **+**; right-click one to move or remove it.
 - **Brightness.** A slider for each external monitor that allows it, without reaching for its buttons.
 - **Alerts that wait.** Low battery and high temperature alerts do not cover full-screen games. You can postpone them or mute them for the day.

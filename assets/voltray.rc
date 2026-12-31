@@ -1,6 +1,5 @@
 1 ICON "voltray.ico"
-2 ICON "tray-dark.ico"
-3 ICON "tray-light.ico"
+#include "tray.rc"
 1 VERSIONINFO
 FILEVERSION 0,4,0,0
 PRODUCTVERSION 0,4,0,0

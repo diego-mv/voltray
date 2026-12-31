@@ -9,7 +9,8 @@ mod render;
 mod theme;
 mod tray;
 
-use crate::config::{Config, Theme, TrayStyle};
+use crate::config::{Config, Theme};
+use crate::sign::{self, Watch};
 use crate::domain::{Device, HEAT_MINUTES, Heat, Kind, Reading, Store, now};
 use crate::i18n::{Chip, Text};
 use crate::monitor::{self, Command, Need, Snapshot};
@@ -27,7 +28,7 @@ use std::collections::VecDeque;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 use theme::Palette;
-use tray::{Face, Look, Tray};
+use tray::{Bar, Look, Tray};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
@@ -84,8 +85,8 @@ struct App {
     history: VecDeque<(Instant, [f32; 3])>,
     /// Processor and graphics.
     heat: [Heat; 2],
-    /// Highest temperature over the limit.
-    hot: Option<f32>,
+    /// Warnings of the tray icon.
+    watch: Watch,
 
     cards: Vec<Card>,
     card_hits: Vec<(canvas::Rect, Pick)>,
@@ -197,7 +198,7 @@ pub fn run(poll: fn() -> Vec<Reading>, config: Config) -> Result<()> {
             live: Snapshot::default(),
             history: VecDeque::new(),
             heat: Default::default(),
-            hot: None,
+            watch: Watch::default(),
             cards: vec![],
             card_hits: vec![],
             card_hover: None,
@@ -307,7 +308,7 @@ impl App {
             live: self.shown,
             net: summary && on.network,
             // While hot, to name the culprit in the alert.
-            processes: self.shown && view == View::System || self.hot.is_some(),
+            processes: self.shown && view == View::System || self.watch.hot().is_some(),
             disks: self.shown && view == View::System,
             audio: self.shown && view == View::Audio || summary && on.audio,
         };
@@ -463,11 +464,10 @@ impl App {
     fn check_heat(&mut self, temperatures: [(Chip, Option<f32>); 2]) {
         let limit = self.config.heat_at;
         let known = temperatures.into_iter().filter_map(|(chip, t)| Some((chip, t?))).filter(|_| limit > 0);
-        let mut hot = None;
+        let icon = [Chip::Cpu, Chip::Gpu].map(|c| temperatures.iter().find(|(chip, _)| *chip == c).and_then(|(_, t)| *t));
+        let before = self.watch.hot();
+        self.watch.observe(icon, limit, now());
         for (chip, degrees) in known {
-            if degrees >= limit as f32 {
-                hot = Some(degrees.max(hot.unwrap_or(0.0)));
-            }
             if !self.heat[chip as usize].observe(degrees, limit, now()) {
                 continue;
             }
@@ -480,7 +480,7 @@ impl App {
             let title = (t.alert_heat)(chip, HEAT_MINUTES, degrees.round() as u32);
             self.push_card(Card { subject: Subject::Heat(chip), icon: icons::HEAT, title, detail });
         }
-        let before = std::mem::replace(&mut self.hot, hot);
+        let hot = self.watch.hot();
         if before.is_some() != hot.is_some() {
             self.sync_need();
         }
@@ -491,40 +491,10 @@ impl App {
 
     fn update_tray(&mut self) {
         let devices = self.devices();
-        let dark = system::taskbar_is_dark();
-        let ink = if dark { 0xf2f4f6 } else { 0x1b1f24 };
-        let shown = self.config.tray_pick(&devices);
-        let lowest = devices.iter().filter(|d| d.online && !d.reading.charging).min_by_key(|d| d.reading.level);
-        let low = lowest.filter(|d| d.reading.level <= self.config.alert_at);
-        let style = |d: &Device| match self.config.tray_style {
-            TrayStyle::Ring => Face::Ring(d.reading.level),
-            TrayStyle::Number => Face::Text(d.reading.level.to_string()),
-            TrayStyle::Battery => Face::Battery(d.reading.level),
-            TrayStyle::Logo => Face::Logo { dark },
-        };
-        let accent = theme::accent(&self.config.accent, dark);
-        // The most urgent fact wins.
-        let (face, fill) = if let Some(t) = self.hot {
-            (Face::Text(format!("{t:.0}°")), theme::warn(dark))
-        } else if let Some(d) = low {
-            // The logo has no level, so a low battery shows as a ring.
-            let face = if self.config.tray_style == TrayStyle::Logo { Face::Ring(d.reading.level) } else { style(d) };
-            (face, theme::warn(dark))
-        } else if devices.iter().any(|d| d.online && d.reading.charging) {
-            (Face::Bolt, theme::charge(dark))
-        } else if let Some(d) = shown {
-            (style(d), if self.config.tray_style == TrayStyle::Number { ink } else { accent })
-        } else {
-            (Face::Logo { dark }, ink)
-        };
-        let size = unsafe { GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForSystem()) };
-        let lines: Vec<String> = devices
-            .iter()
-            .filter(|d| d.online)
-            .map(|d| format!("{}: {}%", d.reading.name, d.reading.level))
-            .collect();
-        let tip = if lines.is_empty() { "Voltray".into() } else { lines.join("\n") };
-        self.tray.update(Look { face, fill, ink, size }, tip);
+        let c = &self.config;
+        let sign = self.watch.sign(&devices, c.alert_at, c.heat_at, c.tray_device.as_deref());
+        let look = Look::new(sign, c.tray_style, Bar::current(), tray::size());
+        self.tray.update(look, sign::tip(&devices));
     }
 
     fn redraw(&self) {
@@ -1119,17 +1089,14 @@ fn tray_menu(hwnd: HWND) {
     let Some(t) = with(|a| a.text()) else { return };
     let choice = unsafe {
         let Ok(menu) = CreatePopupMenu() else { return };
-        _ = AppendMenuW(menu, MF_STRING, 1, &HSTRING::from(t.open));
         _ = AppendMenuW(menu, MF_STRING, 2, &HSTRING::from(t.refresh));
         _ = AppendMenuW(menu, MF_STRING, 3, &HSTRING::from(t.settings));
-        _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
         _ = AppendMenuW(menu, MF_STRING, 4, &HSTRING::from(t.quit));
         // Without the foreground the menu would not close when clicking elsewhere.
         _ = SetForegroundWindow(hwnd);
         track(hwnd, menu)
     };
     match choice {
-        1 => open(hwnd, View::Summary),
         2 => _ = with(App::poll),
         3 => open(hwnd, View::Settings),
         4 => unsafe { _ = DestroyWindow(hwnd) },
@@ -1266,7 +1233,12 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 fit(hwnd);
             }
         }
-        WM_DISPLAYCHANGE => _ = with(|a| a.screen_orders.send(Order::Read)),
+        WM_DISPLAYCHANGE => {
+            with(|a| {
+                a.update_tray();
+                a.screen_orders.send(Order::Read)
+            });
+        }
         SENSOR => sensor_changed(hwnd, wparam.0 as u32, lparam.0 != 0),
         SNAPSHOT => {
             let snapshot = unsafe { Box::from_raw(lparam.0 as *mut Snapshot) };
@@ -1285,7 +1257,12 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             let (w, h) = point(lparam);
             with(|a| a.canvas.as_ref().map(|c| c.resize(w as u32, h as u32)));
         }
-        WM_DPICHANGED => _ = with(|a| a.canvas = None),
+        WM_DPICHANGED => {
+            with(|a| {
+                a.canvas = None;
+                a.update_tray();
+            });
+        }
         WM_ACTIVATE if wparam.0 & 0xffff == 0 => {
             if visible(hwnd) {
                 close(hwnd);

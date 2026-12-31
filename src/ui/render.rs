@@ -5,14 +5,15 @@ use super::canvas::Canvas;
 use super::cards::{self, Card, Subject};
 use super::panel::{self, Action, Scene, View};
 use super::theme::{self, Palette};
-use super::tray::{self, Face, Look};
+use super::tray::{self, Bar, Look};
 use super::icons;
-use crate::config::{Config, Layout};
+use crate::config::{Config, Layout, TrayStyle};
 use crate::domain::{Store, now};
 use crate::i18n::{Chip, Language};
 use crate::monitor::*;
 use crate::screens::Screen;
 use crate::shortcuts::Shortcut;
+use crate::sign::Sign;
 use crate::update::Version;
 use std::path::Path;
 use windows::Win32::Foundation::{COLORREF, RECT};
@@ -114,33 +115,31 @@ pub fn render(folder: &Path, language: Language) {
     let palette = Palette::new(true, theme::accent("blue", true), false);
     shot(folder, "9-alerts", cards::height(&cards), |c| _ = cards::draw(c, &cards, &palette, t, None));
 
-    // Every tray state at 100%, 150% and 200% scale, on a dark and a light taskbar.
-    let faces = |dark: bool| {
-        let ink = if dark { 0xf2f4f6 } else { 0x1b1f24 };
-        let accent = theme::accent("blue", dark);
-        [
-            (Face::Text("25".into()), ink),
-            (Face::Text("100".into()), ink),
-            (Face::Text("9".into()), theme::warn(dark)),
-            (Face::Ring(75), accent),
-            (Face::Ring(12), theme::warn(dark)),
-            (Face::Battery(60), accent),
-            (Face::Text("87°".into()), theme::warn(dark)),
-            (Face::Bolt, theme::charge(dark)),
-            (Face::Logo { dark }, ink),
-        ]
-        .map(|(face, fill)| (face, fill, ink))
-    };
-    let (w, h) = (448, 240);
+    // Every tray state at three scales, on each kind of taskbar.
+    let level = |level, charging| Sign::Level { level, charging };
+    let samples = [
+        (Sign::Heat(87), TrayStyle::Logo),
+        (Sign::Heat(104), TrayStyle::Logo),
+        (Sign::Low(8), TrayStyle::Logo),
+        (Sign::Low(18), TrayStyle::Logo),
+        (Sign::Low(32), TrayStyle::Logo),
+        (level(76, false), TrayStyle::Logo),
+        (level(40, true), TrayStyle::Logo),
+        (Sign::Empty, TrayStyle::Logo),
+        (level(76, false), TrayStyle::Ring),
+        (level(40, true), TrayStyle::Battery),
+        (level(76, false), TrayStyle::Number),
+    ];
+    let bars = [(Bar::Dark, 0x231f1c), (Bar::Light, 0xf4f1ee), (Bar::Accent, 0x9e5a00), (Bar::Contrast(0xffff00), 0)];
+    let (w, h) = (544, 480);
     let icons = |dc| unsafe {
-        for (row, dark) in [true, false].into_iter().enumerate() {
-            let brush = CreateSolidBrush(COLORREF(if dark { 0x231f1c } else { 0xf4f1ee }));
-            FillRect(dc, &RECT { left: 0, top: row as i32 * 120, right: w, bottom: row as i32 * 120 + 120 }, brush);
-            for (i, (face, fill, ink)) in faces(dark).into_iter().enumerate() {
+        for (row, (bar, back)) in bars.into_iter().enumerate() {
+            let top = row as i32 * 120;
+            FillRect(dc, &RECT { left: 0, top, right: w, bottom: top + 120 }, CreateSolidBrush(COLORREF(back)));
+            for (i, (sign, style)) in samples.into_iter().enumerate() {
                 for (n, size) in [16, 24, 32].into_iter().enumerate() {
-                    let look = Look { face: face.clone(), fill, ink, size };
-                    if let Some(icon) = tray::make_icon(&look) {
-                        let (x, y) = (8 + 48 * i as i32, row as i32 * 120 + 6 + [0, 24, 60][n]);
+                    if let Some(icon) = tray::make_icon(&Look::new(sign, style, bar, size)) {
+                        let (x, y) = (8 + 48 * i as i32, top + 6 + [0, 24, 60][n]);
                         _ = DrawIconEx(dc, x, y, icon, size, size, 0, None, DI_NORMAL);
                     }
                 }
