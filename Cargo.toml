@@ -8,16 +8,36 @@ description = "Lightweight battery monitor for wireless devices in the Windows t
 hidapi = { version = "2.6", default-features = false, features = ["windows-native"] }
 serde = { version = "1", features = ["derive"] }
 toml = "1.2"
+windows-numerics = "0.101"
+
+[build-dependencies]
+embed-resource = "3"
 
 [dependencies.windows]
 version = "0.101"
 features = [
   "Devices_Bluetooth_Advertisement",
   "Foundation",
+  "Foundation_Numerics",
   "Storage_Streams",
   "Win32_Devices_DeviceAndDriverInstallation",
   "Win32_Devices_Properties",
   "Win32_Foundation",
+  "Win32_Graphics_Direct2D",
+  "Win32_Graphics_Direct2D_Common",
+  "Win32_Graphics_DirectWrite",
+  "Win32_Graphics_Dwm",
+  "Win32_Graphics_Dxgi_Common",
+  "Win32_Graphics_Gdi",
+  "Win32_Security",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Registry",
+  "Win32_System_Threading",
+  "Win32_UI_Controls",
+  "Win32_UI_HiDpi",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
 ]
 
 [profile.release]
