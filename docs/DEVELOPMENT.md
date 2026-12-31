@@ -40,6 +40,8 @@ GitHub Actions then tests, builds and publishes the installer with its SHA-256. 
 | `src/domain.rs`, `src/estimate.rs` | Known devices, alerts and time left |
 | `src/monitor` | Load, network, disks, programs and audio |
 | `src/sensor` | CPU temperature: driver access, service and its installation |
+| `src/screens.rs` | Monitor brightness over DDC/CI |
+| `src/shortcuts.rs` | Shortcuts; the Windows shell runs in short-lived processes |
 | `src/update.rs` | Check for a newer release |
 | `src/ui` | Windows and drawing (Direct2D); `panel.rs` has every tab |
 | `installer` | Inno Setup script |

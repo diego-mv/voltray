@@ -6,7 +6,9 @@ mod domain;
 mod estimate;
 mod i18n;
 mod monitor;
+mod screens;
 mod sensor;
+mod shortcuts;
 mod sources;
 mod system;
 mod ui;
@@ -17,6 +19,7 @@ fn main() {
         // Writes to a redirected or piped stdout; a GUI process has no console.
         Some("--probe") => probe(),
         Some("--check-update") => std::process::exit(update::check()),
+        Some("--shortcut") => shortcuts::serve(&std::env::args().skip(2).collect::<Vec<_>>()),
         Some("--sensor") => sensor::serve(),
         Some("--sensor-enable") => finish(sensor::enable()),
         Some("--sensor-remove") => finish(sensor::remove()),

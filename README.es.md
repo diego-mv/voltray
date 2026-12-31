@@ -35,12 +35,14 @@ La versión 0.3.1 no tiene este aviso, así que actualízala a mano una vez.
 
 | Pestaña | Qué muestra |
 | --- | --- |
-| **Resumen** | Baterías, procesador, gráfica, memoria, red y volumen. Tú eliges las secciones. |
+| **Resumen** | Baterías, procesador, gráfica, memoria, red, volumen, brillo del monitor y tus accesos. Tú eliges las secciones. |
 | **Dispositivos** | Nivel, conexión y tiempo restante estimado de cada dispositivo. |
 | **Sistema** | La actividad del último minuto, los programas que más consumen y el espacio libre en los discos. |
 | **Audio** | Dispositivo de salida, volumen de cada app y silencio del micrófono para todo el sistema. |
 
 - **Ícono útil.** Muestra el nivel de batería y cambia cuando algo necesita atención: temperatura alta, batería baja o carga.
+- **Accesos.** Hasta 11 programas, archivos o carpetas, a un clic. Agrégalos con **+**; con clic derecho puedes moverlos o quitarlos.
+- **Brillo.** Un control por cada monitor externo que lo permita, sin buscar sus botones.
 - **Avisos que esperan.** Los de batería baja y temperatura alta no tapan los juegos en pantalla completa. Puedes posponerlos o silenciarlos por el día.
 - **A tu gusto.** Tema claro y oscuro, seis colores, dos vistas, y tus propios nombres, íconos y orden para los dispositivos.
 - **Liviano.** Unos 3 MB de memoria al iniciar, 15 MB con el panel abierto y 7 MB después de cerrarlo.
@@ -78,6 +80,12 @@ Viene apagada, porque Windows solo entrega ese dato a drivers del sistema. Para 
 <summary><b>No aparece mi dispositivo</b></summary>
 
 Enciéndelo, espera unos segundos y presiona actualizar arriba en el panel. Si es Bluetooth, comprueba que Windows muestre su batería en **Configuración → Bluetooth y dispositivos**. Los AirPods solo informan mientras están en uso o con el estuche abierto.
+</details>
+
+<details>
+<summary><b>No puedo cambiar el brillo de mi monitor</b></summary>
+
+El monitor necesita una opción llamada **DDC/CI**, que está en su propio menú y fuera del alcance de Windows. Haz clic en el ícono de información junto al monitor para ver los pasos. Las pantallas de notebooks no son compatibles.
 </details>
 
 <details>

@@ -11,21 +11,44 @@ use crate::config::{Config, Layout};
 use crate::domain::{Store, now};
 use crate::i18n::{Chip, Language};
 use crate::monitor::*;
+use crate::screens::Screen;
+use crate::shortcuts::Shortcut;
 use crate::update::Version;
 use std::path::Path;
 use windows::Win32::Foundation::{COLORREF, RECT};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::UI::WindowsAndMessaging::{DI_NORMAL, DrawIconEx};
+use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::core::Result;
 
 pub fn render(folder: &Path, language: Language) {
     _ = std::fs::create_dir_all(folder);
+    // For the icons of the sample shortcuts.
+    unsafe { _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
     let config = Config { language, accent: "blue".into(), ..Config::default() };
     let store = store();
     let list = Config { layout: Layout::List, compact: true, ..config.clone() };
     let light = Config { layout: Layout::List, ..config.clone() };
+    let name = |en: &'static str, es: &'static str| if language == Language::Spanish { es } else { en };
+    let samples = [
+        (name("Files", "Archivos"), r"C:\Windows\explorer.exe"),
+        (name("Calculator", "Calculadora"), r"C:\Windows\System32\calc.exe"),
+        (name("Notepad", "Bloc de notas"), r"C:\Windows\System32\notepad.exe"),
+        (name("Projects", "Proyectos"), r"C:\Users\Public"),
+        ("Missing", r"C:\Missing"),
+    ];
+    let shortcuts = samples.map(|(name, path)| Shortcut { name: name.into(), path: path.into(), icon: String::new() });
+    let pixels: Vec<Option<Vec<u8>>> = samples.iter().map(|(_, path)| crate::shortcuts::icon(path).ok()).collect();
+    let full = Config { shortcuts: shortcuts.iter().cycle().take(8).cloned().collect(), ..config.clone() };
+    let few = Config { shortcuts: shortcuts[..4].to_vec(), ..config.clone() };
+    let two = [("Odyssey G40B", Some(40), false), ("UltraGear", Some(60), true), ("M27Q", None, false)]
+        .map(|(name, level, unconfirmed)| Screen { id: name.into(), name: name.into(), level, unconfirmed });
     let shots = [
-        ("1-summary", View::Summary, &config, true),
+        ("1c-shortcuts", View::Summary, &full, true),
+        ("1e-screen-help", View::ScreenHelp, &config, true),
+        ("1f-unconfirmed", View::ScreenHelp, &config, true),
+        ("1d-pick", View::Pick, &config, true),
+        ("1-summary", View::Summary, &few, true),
         ("1b-update", View::Summary, &config, true),
         ("2-devices", View::Devices, &config, true),
         ("3-system", View::System, &config, true),
@@ -39,7 +62,8 @@ pub fn render(folder: &Path, language: Language) {
     for (name, view, config, dark) in shots {
         let devices = config.arrange(&store.devices);
         let update = (name == "1b-update").then(Version::current);
-        let height = if view == View::Summary { panel::summary_height(config, &devices, update.is_some()) } else { panel::TALL };
+        let screens = if name == "1c-shortcuts" { &two[..] } else { &two[..1] };
+        let height = if view == View::Summary { panel::summary_height(config, &devices, update.is_some(), screens) } else { panel::TALL };
         let live = snapshot(language);
         let history = history();
         let scene = Scene {
@@ -49,6 +73,11 @@ pub fn render(folder: &Path, language: Language) {
             palette: Palette::new(dark, theme::accent(&config.accent, dark), false),
             devices: &devices,
             live: &live,
+            screens,
+            help: Some(if name == "1f-unconfirmed" { (&two[1], panel::Retry::Idle) } else { (&two[2], panel::Retry::Failed) }),
+            icons: &pixels,
+            apps: Some(&shortcuts),
+            filter: "",
             history: &history,
             hover: None,
             focus: (name == "7-list").then_some(Action::Refresh),
@@ -59,7 +88,7 @@ pub fn render(folder: &Path, language: Language) {
             sensor: true,
             update,
             reveal: 1.0,
-            scroll: if name == "8b-settings-end" { 209.0 } else { 0.0 },
+            scroll: if name == "8b-settings-end" { 293.0 } else { 0.0 },
             height,
             now: now(),
         };

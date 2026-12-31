@@ -13,11 +13,13 @@ use crate::config::{Config, Theme, TrayStyle};
 use crate::domain::{Device, HEAT_MINUTES, Heat, Kind, Reading, Store, now};
 use crate::i18n::{Chip, Text};
 use crate::monitor::{self, Command, Need, Snapshot};
+use crate::screens::{self, Order, Screen};
+use crate::shortcuts::Shortcut;
 use crate::update::{self, Version};
-use crate::{sensor, system};
+use crate::{sensor, shortcuts, system};
 use canvas::Canvas;
 use cards::{Answer, Card, Pick, Subject};
-use panel::{Action, Drawn, Module, Scene, Setting, Slider, View};
+use panel::{Action, Drawn, Module, Retry, Scene, Setting, Slider, View};
 #[cfg(debug_assertions)]
 pub use render::render;
 use std::cell::RefCell;
@@ -46,6 +48,11 @@ const SNAPSHOT: u32 = WM_APP + 4;
 /// The sensor was set up or removed. The exit code comes in the message.
 const SENSOR: u32 = WM_APP + 5;
 const UPDATE: u32 = WM_APP + 6;
+const SCREENS: u32 = WM_APP + 7;
+/// Programs that can be added as shortcuts.
+const APPS: u32 = WM_APP + 8;
+/// The shortcut to add, or nothing when the person cancelled.
+const CHOSEN: u32 = WM_APP + 9;
 const TIMER_REVEAL: usize = 1;
 const TIMER_REFRESH: usize = 2;
 /// Alerts held back while a full-screen program runs.
@@ -103,6 +110,19 @@ struct App {
     sensor_busy: bool,
     update: Option<Version>,
     next_check: Instant,
+
+    screens: Vec<Screen>,
+    screen_orders: Sender<Order>,
+    screens_read: Instant,
+    /// Id of the monitor being explained.
+    help: Option<String>,
+    retry: Retry,
+    /// Icons of `config.shortcuts`, while the panel is open.
+    icons: Vec<Option<Vec<u8>>>,
+    apps: Option<Vec<Shortcut>>,
+    filter: String,
+    /// A dialog to choose a file is open.
+    browsing: bool,
 }
 
 thread_local! {
@@ -156,6 +176,12 @@ pub fn run(poll: fn() -> Vec<Reading>, config: Config) -> Result<()> {
         let (monitor, commands) = channel();
         std::thread::spawn(move || monitor::run(commands, |snapshot| post(target, SNAPSHOT, snapshot)));
 
+        let (screen_orders, orders) = channel();
+        if !config.ephemeral {
+            let kept = config.screen_levels.clone();
+            std::thread::spawn(move || screens::run(orders, kept, |screens| post(target, SCREENS, screens)));
+        }
+
         let start = Instant::now();
         let app = App {
             hwnd,
@@ -193,6 +219,15 @@ pub fn run(poll: fn() -> Vec<Reading>, config: Config) -> Result<()> {
             sensor_busy: false,
             update: None,
             next_check: start,
+            screens: vec![],
+            screen_orders,
+            screens_read: start,
+            help: None,
+            retry: Retry::Idle,
+            icons: vec![],
+            apps: None,
+            filter: String::new(),
+            browsing: false,
         };
         APP.with(|a| *a.borrow_mut() = Some(app));
         with(App::update_tray);
@@ -305,6 +340,72 @@ impl App {
             self.next_check = Instant::now() + 24 * HOUR;
             self.update = Some(latest).filter(|v| *v > Version::current());
         }
+    }
+
+    /// Follows changes made with the buttons of the monitor.
+    fn read_screens(&mut self) {
+        if self.config.summary.brightness && self.screens_read.elapsed() > Duration::from_secs(30) {
+            self.screens_read = Instant::now();
+            _ = self.screen_orders.send(Order::Read);
+        }
+    }
+
+    fn receive_screens(&mut self, mut screens: Vec<Screen>) {
+        // A slider being dragged knows better.
+        if self.drag.is_some() {
+            return;
+        }
+        let mut levels = self.config.screen_levels.clone();
+        for s in &screens {
+            match s.level {
+                Some(level) if s.unconfirmed => _ = levels.insert(s.id.clone(), level),
+                Some(_) => _ = levels.remove(&s.id),
+                None => {}
+            }
+        }
+        if levels != self.config.screen_levels {
+            self.config.screen_levels = levels;
+            self.config.save();
+        }
+        screens.retain(|s| !self.config.hidden_screens.contains(&s.name));
+        self.screens = screens;
+        if self.view == View::ScreenHelp && self.retry == Retry::Asking {
+            let silent = self.screens.iter().any(|s| Some(&s.id) == self.help.as_ref() && s.level.is_none());
+            if silent {
+                self.retry = Retry::Failed;
+            } else {
+                self.show(View::Summary);
+            }
+        }
+    }
+
+    fn hide_screen(&mut self) {
+        if let Some(i) = self.screens.iter().position(|s| Some(&s.id) == self.help.as_ref()) {
+            let name = self.screens[i].name.clone();
+            self.screens.retain(|s| s.name != name);
+            self.config.hidden_screens.push(name);
+            self.changed();
+        }
+    }
+
+    fn load_icons(&mut self) {
+        self.icons = if self.shown { self.config.shortcuts.iter().map(Shortcut::pixels).collect() } else { vec![] };
+    }
+
+    fn shortcuts_changed(&mut self) {
+        self.load_icons();
+        self.focus = None;
+        self.hover = None;
+        self.changed();
+    }
+
+    fn remove_shortcut(&mut self, path: &str) {
+        self.config.shortcuts.retain(|s| {
+            if s.path == path {
+                s.delete_icon();
+            }
+            s.path != path
+        });
     }
 
     fn check_batteries(&mut self) {
@@ -432,7 +533,7 @@ impl App {
 
     fn desired_height(&self) -> f32 {
         match self.view {
-            View::Summary => panel::summary_height(&self.config, &self.devices(), self.update.is_some()),
+            View::Summary => panel::summary_height(&self.config, &self.devices(), self.update.is_some(), &self.screens),
             _ => panel::TALL,
         }
     }
@@ -458,6 +559,10 @@ impl App {
         self.hover = None;
         self.focus = None;
         self.rename = None;
+        self.filter.clear();
+        if view != View::Pick {
+            self.apps = None;
+        }
         self.sync_need();
     }
 
@@ -484,6 +589,11 @@ impl App {
             palette: self.palette(self.glass),
             devices: &devices,
             live: &self.live,
+            screens: &self.screens,
+            help: self.screens.iter().find(|s| Some(&s.id) == self.help.as_ref()).map(|s| (s, self.retry)),
+            icons: &self.icons,
+            apps: self.apps.as_deref(),
+            filter: &self.filter,
             history: &history,
             hover: self.hover.clone(),
             focus: self.focus.clone(),
@@ -589,10 +699,10 @@ impl App {
     }
 
     fn slider_value(&mut self, slider: &Slider) -> Option<&mut u8> {
-        let audio = self.live.audio.as_mut()?;
         match slider {
-            Slider::Volume => Some(&mut audio.volume),
-            Slider::App(key) => audio.apps.iter_mut().find(|a| a.key == *key).map(|a| &mut a.volume),
+            Slider::Volume => self.live.audio.as_mut().map(|a| &mut a.volume),
+            Slider::Brightness(id) => self.screens.iter_mut().find(|s| s.id == *id).and_then(|s| s.level.as_mut()),
+            Slider::App(key) => self.live.audio.as_mut()?.apps.iter_mut().find(|a| a.key == *key).map(|a| &mut a.volume),
         }
     }
 
@@ -602,10 +712,11 @@ impl App {
             Some(current) if *current != value => *current = value,
             _ => return,
         }
-        _ = self.monitor.send(match slider {
-            Slider::Volume => Command::Volume(value),
-            Slider::App(key) => Command::AppVolume(key, value),
-        });
+        match slider {
+            Slider::Volume => _ = self.monitor.send(Command::Volume(value)),
+            Slider::App(key) => _ = self.monitor.send(Command::AppVolume(key, value)),
+            Slider::Brightness(id) => _ = self.screen_orders.send(Order::Set(id, value)),
+        }
         self.redraw();
     }
 
@@ -643,6 +754,13 @@ impl App {
                 Module::Performance => c.summary.performance = v,
                 Module::Network => c.summary.network = v,
                 Module::Audio => c.summary.audio = v,
+                Module::Brightness => {
+                    c.summary.brightness = v;
+                    // Turning it on again brings back the monitors that were left out.
+                    c.hidden_screens.clear();
+                    _ = self.screen_orders.send(Order::Read);
+                }
+                Module::Shortcuts => c.summary.shortcuts = v,
             },
             Setting::AlertAt(v) => c.alert_at = v,
             Setting::HeatAt(v) => c.heat_at = v,
@@ -717,6 +835,8 @@ fn open(hwnd: HWND, view: View) {
         a.opened = Instant::now();
         a.autostart = system::autostart();
         a.sensor = sensor::installed();
+        a.load_icons();
+        a.read_screens();
         a.last_poll.is_none_or(|t| t.elapsed() > Duration::from_secs(20))
     });
     let mut cursor = POINT::default();
@@ -745,6 +865,8 @@ fn close(hwnd: HWND) {
         a.canvas = None;
         a.drag = None;
         a.shown = false;
+        a.icons = vec![];
+        a.apps = None;
         a.closed = Instant::now();
         a.sync_need();
     });
@@ -832,6 +954,39 @@ fn act(hwnd: HWND, action: Action) {
         Action::Output(id) => _ = with(|a| a.monitor.send(Command::Output(id))),
         Action::MuteMicrophone(mute) => _ = with(|a| a.monitor.send(Command::MuteMicrophone(mute))),
         Action::Update => update::open_page(),
+        Action::Shortcut(path) => {
+            shortcuts::open(&path);
+            close(hwnd);
+        }
+        Action::ScreenHelp(id) => {
+            with(|a| {
+                a.help = Some(id);
+                a.retry = Retry::Idle;
+                a.show(View::ScreenHelp);
+            });
+            fit(hwnd);
+        }
+        Action::RetryScreens => {
+            with(|a| {
+                a.retry = Retry::Asking;
+                _ = a.screen_orders.send(Order::Read);
+                a.redraw();
+            });
+        }
+        Action::HideScreen => {
+            with(App::hide_screen);
+            act(hwnd, Action::Show(View::Summary));
+        }
+        Action::AddShortcut => {
+            with(|a| a.show(View::Pick));
+            fit(hwnd);
+            later(hwnd, APPS, shortcuts::installed);
+        }
+        Action::Add(app) => {
+            act(hwnd, Action::Show(View::Summary));
+            later(hwnd, CHOSEN, move || Some(shortcuts::with_icon(app)));
+        }
+        Action::Browse(folder) => browse(hwnd, folder),
     }
 }
 
@@ -926,6 +1081,40 @@ fn device_menu(hwnd: HWND, id: &str) {
     }
 }
 
+/// Runs something slow away from the window and hands back its result.
+fn later<T: Send + 'static>(hwnd: HWND, message: u32, work: impl FnOnce() -> T + Send + 'static) {
+    let target = hwnd.0 as isize;
+    std::thread::spawn(move || post(target, message, work()));
+}
+
+fn browse(hwnd: HWND, folder: bool) {
+    if with(|a| std::mem::replace(&mut a.browsing, true)) == Some(false) {
+        later(hwnd, CHOSEN, move || shortcuts::browse(folder).map(shortcuts::with_icon));
+    }
+}
+
+fn shortcut_menu(hwnd: HWND, path: &str) {
+    let Some(t) = with(|a| a.text()) else { return };
+    let choice = unsafe {
+        let Ok(menu) = CreatePopupMenu() else { return };
+        _ = AppendMenuW(menu, MF_STRING, 1, &HSTRING::from(t.open));
+        _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+        _ = AppendMenuW(menu, MF_STRING, 2, &HSTRING::from(t.move_left));
+        _ = AppendMenuW(menu, MF_STRING, 3, &HSTRING::from(t.move_right));
+        _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+        _ = AppendMenuW(menu, MF_STRING, 4, &HSTRING::from(t.remove));
+        track(hwnd, menu)
+    };
+    match choice {
+        1 => return act(hwnd, Action::Shortcut(path.into())),
+        2 | 3 => _ = with(|a| a.config.move_shortcut(path, if choice == 2 { -1 } else { 1 })),
+        4 => _ = with(|a| a.remove_shortcut(path)),
+        _ => return,
+    }
+    with(App::shortcuts_changed);
+    fit(hwnd);
+}
+
 fn tray_menu(hwnd: HWND) {
     let Some(t) = with(|a| a.text()) else { return };
     let choice = unsafe {
@@ -969,7 +1158,7 @@ fn key(hwnd: HWND, key: VIRTUAL_KEY) {
         VK_RETURN if renaming => _ = with(|a| a.finish_rename(true)),
         _ if renaming => {}
         VK_ESCAPE => match with(|a| a.view) {
-            Some(View::Settings) => act(hwnd, Action::Show(View::Summary)),
+            Some(View::Settings | View::Pick | View::ScreenHelp) => act(hwnd, Action::Show(View::Summary)),
             _ => close(hwnd),
         },
         VK_TAB => _ = with(|a| a.move_focus(unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0)),
@@ -977,6 +1166,26 @@ fn key(hwnd: HWND, key: VIRTUAL_KEY) {
         VK_RIGHT if with(|a| a.nudge(5)) == Some(true) => {}
         VK_DOWN | VK_RIGHT => _ = with(|a| a.move_focus(false)),
         VK_UP | VK_LEFT => _ = with(|a| a.move_focus(true)),
+        // Part of what is being searched.
+        VK_SPACE if with(|a| a.view) == Some(View::Pick) => {}
+        VK_RETURN if with(|a| a.view == View::Pick && a.focus.is_none()) == Some(true) => {
+            let first = with(|a| {
+                let app = shortcuts::matching(a.apps.as_deref()?, &a.filter).first().copied().cloned();
+                app.filter(|_| !a.filter.trim().is_empty())
+            });
+            if let Some(app) = first.flatten() {
+                act(hwnd, Action::Add(app));
+            }
+        }
+        VK_DELETE => {
+            if let Some(Some(Action::Shortcut(path))) = with(|a| a.focus.clone()) {
+                with(|a| {
+                    a.remove_shortcut(&path);
+                    a.shortcuts_changed();
+                });
+                fit(hwnd);
+            }
+        }
         VK_RETURN | VK_SPACE => {
             if let Some(action) = with(|a| a.focus.clone()).flatten() {
                 act(hwnd, action);
@@ -1027,6 +1236,37 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 fit(hwnd);
             }
         }
+        SCREENS => {
+            let screens = unsafe { Box::from_raw(lparam.0 as *mut Vec<Screen>) };
+            with(|a| a.receive_screens(*screens));
+            if visible(hwnd) {
+                fit(hwnd);
+            }
+        }
+        APPS => {
+            let apps = unsafe { Box::from_raw(lparam.0 as *mut Vec<Shortcut>) };
+            with(|a| {
+                a.apps = (a.view == View::Pick && a.shown).then_some(*apps);
+                a.redraw();
+            });
+        }
+        CHOSEN => {
+            let chosen = unsafe { Box::from_raw(lparam.0 as *mut Option<Shortcut>) };
+            let browsed = with(|a| std::mem::take(&mut a.browsing)) == Some(true);
+            if let Some(shortcut) = *chosen {
+                with(|a| {
+                    a.config.add_shortcut(shortcut);
+                    a.shortcuts_changed();
+                });
+            }
+            // The dialog closed the panel.
+            if browsed && !visible(hwnd) {
+                open(hwnd, View::Summary);
+            } else if visible(hwnd) {
+                fit(hwnd);
+            }
+        }
+        WM_DISPLAYCHANGE => _ = with(|a| a.screen_orders.send(Order::Read)),
         SENSOR => sensor_changed(hwnd, wparam.0 as u32, lparam.0 != 0),
         SNAPSHOT => {
             let snapshot = unsafe { Box::from_raw(lparam.0 as *mut Snapshot) };
@@ -1113,10 +1353,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 a.finish_rename(true);
                 a.hit(lparam)
             });
-            if let Some(action) = hit.flatten()
-                && (msg == WM_LBUTTONUP || matches!(action, Action::Device(_)))
-            {
-                act(hwnd, action);
+            match hit.flatten() {
+                Some(Action::Shortcut(path)) if msg == WM_RBUTTONUP => shortcut_menu(hwnd, &path),
+                Some(action) if msg == WM_LBUTTONUP || matches!(action, Action::Device(_)) => act(hwnd, action),
+                _ => {}
             }
         }
         WM_MOUSEWHEEL => {
@@ -1132,6 +1372,15 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                         Some(c) if !c.is_control() && text.chars().count() < 60 => text.push(c),
                         _ => {}
                     }
+                    a.redraw();
+                } else if a.view == View::Pick {
+                    match char::from_u32(wparam.0 as u32) {
+                        Some('\u{8}') => _ = a.filter.pop(),
+                        Some(c) if !c.is_control() && a.filter.chars().count() < 40 => a.filter.push(c),
+                        _ => return,
+                    }
+                    a.focus = None;
+                    a.scroll = 0.0;
                     a.redraw();
                 }
             });

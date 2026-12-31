@@ -4,6 +4,11 @@ use crate::domain::Kind;
 
 pub const REFRESH: &str = "M20 11a8 8 0 1 0-2.3 6.3M20 5v6h-6";
 pub const SETTINGS: &str = "M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5";
+pub const INFO: &str = "M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18zM12 11v5M12 8h.01";
+pub const PLUS: &str = "M12 5v14M5 12h14";
+pub const SEARCH: &str = "M11 4a7 7 0 1 0 0 14a7 7 0 0 0 0-14zM16 16l4.5 4.5";
+pub const FILE: &str = "M6 3h8l4 4v14H6zM14 3v4h4";
+pub const FOLDER: &str = "M3 6h6l2 2h10v11H3z";
 pub const BOLT: &str = "M13 2L5 14h6l-1 8 8-12h-6z";
 pub const HEAT: &str = "M10 13.5V5a2 2 0 0 1 4 0v8.5a4 4 0 1 1-4 0zM12 9v8";
 pub const MONITOR: &str = "M3 5h18v11H3zM9 20h6M12 16v4";

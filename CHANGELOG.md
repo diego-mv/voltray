@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0
+
+- Brightness of external monitors in the summary, with a guide for those that do not answer.
+- Shortcuts to your programs and folders in the summary.
+- Both can be turned off in settings.
+
 ## 0.3.2
 
 - A notice in the summary when there is a new version, with a button to download it. It can be turned off in settings.

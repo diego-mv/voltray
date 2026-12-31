@@ -226,6 +226,21 @@ impl Canvas {
         }
     }
 
+    /// Draws a square of premultiplied BGRA pixels.
+    pub fn image(&self, pixels: &[u8], side: u32, r: Rect) {
+        let format = D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED };
+        let properties = D2D1_BITMAP_PROPERTIES { pixelFormat: format, dpiX: 96.0, dpiY: 96.0 };
+        if pixels.len() != (side * side * 4) as usize {
+            return;
+        }
+        unsafe {
+            let size = D2D_SIZE_U { width: side, height: side };
+            if let Ok(bitmap) = self.target.CreateBitmap(size, Some(pixels.as_ptr() as _), side * 4, &properties) {
+                self.target.DrawBitmap(&bitmap, Some(&r.raw()), 1.0, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, None);
+            }
+        }
+    }
+
     pub fn polyline(&self, points: &[(f32, f32)], c: Color, width: f32) {
         let steps: Vec<Step> = points
             .iter()

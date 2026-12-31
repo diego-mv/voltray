@@ -1,6 +1,6 @@
 [package]
 name = "voltray"
-version = "0.3.2"
+version = "0.4.0"
 edition = "2024"
 license = "MIT"
 description = "Lightweight battery monitor for wireless devices in the Windows tray"
@@ -24,6 +24,7 @@ features = [
   "Storage_Streams",
   "Wdk_Graphics_Direct3D",
   "Win32_Devices_DeviceAndDriverInstallation",
+  "Win32_Devices_Display",
   "Win32_Devices_FunctionDiscovery",
   "Win32_Devices_Properties",
   "Win32_Foundation",

@@ -35,12 +35,14 @@ Version 0.3.1 does not have this notice, so update it by hand once.
 
 | Tab | What you see |
 | --- | --- |
-| **Summary** | Batteries, processor, graphics, memory, network and volume. You choose the sections. |
+| **Summary** | Batteries, processor, graphics, memory, network, volume, monitor brightness and your shortcuts. You choose the sections. |
 | **Devices** | Level, connection and estimated time left for each device. |
 | **System** | The last minute of activity, the programs that use the most and free disk space. |
 | **Audio** | Output device, volume of each app and a microphone mute for the whole system. |
 
 - **Useful tray icon.** It shows a battery level, and changes when something needs attention: high temperature, low battery or charging.
+- **Shortcuts.** Up to 11 programs, files or folders, one click away. Add them with **+**; right-click one to move or remove it.
+- **Brightness.** A slider for each external monitor that allows it, without reaching for its buttons.
 - **Alerts that wait.** Low battery and high temperature alerts do not cover full-screen games. You can postpone them or mute them for the day.
 - **Yours.** Light and dark themes, six accent colors, two layouts, and your own names, icons and order for devices.
 - **Light.** About 3 MB of memory at start, 15 MB with the panel open and 7 MB after closing it.
@@ -78,6 +80,12 @@ It is off by default, because Windows only gives this reading to system drivers.
 <summary><b>My device does not appear</b></summary>
 
 Turn it on, wait a few seconds and press refresh at the top of the panel. For a Bluetooth device, check that Windows itself shows its battery in **Settings → Bluetooth & devices**. AirPods only report while they are in use or their case is open.
+</details>
+
+<details>
+<summary><b>I cannot change the brightness of my monitor</b></summary>
+
+The monitor needs an option called **DDC/CI**, which is in its own menu and out of reach for Windows. Click the info icon next to the monitor to see the steps. Laptop screens are not supported.
 </details>
 
 <details>

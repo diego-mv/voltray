@@ -2,6 +2,7 @@
 
 use crate::domain::{Device, Kind, Store};
 use crate::i18n::Language;
+use crate::shortcuts::{self, Shortcut};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -41,11 +42,13 @@ pub struct Summary {
     pub performance: bool,
     pub network: bool,
     pub audio: bool,
+    pub brightness: bool,
+    pub shortcuts: bool,
 }
 
 impl Default for Summary {
     fn default() -> Self {
-        Summary { batteries: true, performance: true, network: true, audio: true }
+        Summary { batteries: true, performance: true, network: true, audio: true, brightness: true, shortcuts: true }
     }
 }
 
@@ -71,6 +74,11 @@ pub struct Config {
     /// Ask GitHub once a day for a newer version.
     pub updates: bool,
     pub summary: Summary,
+    pub shortcuts: Vec<Shortcut>,
+    /// Models left out of the brightness section.
+    pub hidden_screens: Vec<String>,
+    /// Last level of the monitors that misreport it, by id.
+    pub screen_levels: BTreeMap<String, u8>,
     /// Device ids in display order. Unlisted devices follow.
     pub order: Vec<String>,
     pub devices: BTreeMap<String, DevicePrefs>,
@@ -104,6 +112,9 @@ impl Default for Config {
             show_offline: true,
             updates: true,
             summary: Summary::default(),
+            shortcuts: vec![],
+            hidden_screens: vec![],
+            screen_levels: BTreeMap::new(),
             order: vec![],
             devices: BTreeMap::new(),
             ephemeral: false,
@@ -198,6 +209,20 @@ impl Config {
         self.order = ids;
     }
 
+    /// Adds a shortcut unless it is already there or there is no room.
+    pub fn add_shortcut(&mut self, shortcut: Shortcut) {
+        if self.shortcuts.len() < shortcuts::MAX && !self.shortcuts.iter().any(|s| s.path == shortcut.path) {
+            self.shortcuts.push(shortcut);
+        }
+    }
+
+    pub fn move_shortcut(&mut self, path: &str, delta: isize) {
+        let Some(from) = self.shortcuts.iter().position(|s| s.path == path) else { return };
+        if let Some(to) = from.checked_add_signed(delta).filter(|t| *t < self.shortcuts.len()) {
+            self.shortcuts.swap(from, to);
+        }
+    }
+
     /// Device represented by the tray icon.
     pub fn tray_pick<'a>(&self, visible: &'a [Device]) -> Option<&'a Device> {
         let pinned = self.tray_device.as_ref().and_then(|id| visible.iter().find(|d| d.reading.id == *id && d.online));
@@ -247,6 +272,30 @@ mod tests {
         assert_eq!(c.order, ["away", "a", "b"]);
         c.move_device(&visible, "a", 1);
         assert_eq!(c.order, ["b", "a", "away"]);
+    }
+
+    #[test]
+    fn shortcuts_are_unique_limited_and_movable() {
+        let shortcut = |n: usize| Shortcut { path: n.to_string(), ..Default::default() };
+        let paths = |c: &Config| c.shortcuts.iter().map(|s| s.path.clone()).collect::<Vec<_>>();
+        let mut c = Config::default();
+        for n in [0, 1, 0, 2] {
+            c.add_shortcut(shortcut(n));
+        }
+        c.move_shortcut("0", -1);
+        c.move_shortcut("2", 1);
+        assert_eq!(paths(&c), ["0", "1", "2"]);
+        c.move_shortcut("2", -1);
+        assert_eq!(paths(&c), ["0", "2", "1"]);
+        assert_eq!(toml::from_str::<Config>(&toml::to_string_pretty(&c).unwrap()).unwrap(), c);
+        (0..50).for_each(|n| c.add_shortcut(shortcut(n)));
+        assert_eq!(c.shortcuts.len(), shortcuts::MAX);
+    }
+
+    #[test]
+    fn settings_from_older_versions_show_the_new_sections() {
+        let c: Config = toml::from_str("[summary]\naudio = false").unwrap();
+        assert!(!c.summary.audio && c.summary.brightness && c.summary.shortcuts && c.shortcuts.is_empty());
     }
 
     #[test]

@@ -6,6 +6,8 @@ use super::theme::{ACCENTS, Palette, accent};
 use crate::config::{Config, Layout, Theme, TrayStyle};
 use crate::domain::{Device, Link, Slot};
 use crate::i18n::{Language, Text};
+use crate::screens::Screen;
+use crate::shortcuts::{ICON, MAX, Shortcut, matching};
 use crate::update::Version;
 use crate::monitor::Snapshot;
 use Align::{Center, Left, Right};
@@ -28,6 +30,19 @@ pub enum View {
     System,
     Audio,
     Settings,
+    /// List of programs to add as a shortcut.
+    Pick,
+    /// Guide for a monitor that does not answer.
+    ScreenHelp,
+}
+
+/// Second attempt to reach a monitor, from its guide.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Retry {
+    #[default]
+    Idle,
+    Asking,
+    Failed,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -39,6 +54,15 @@ pub enum Action {
     Slide(Slider),
     Output(String),
     MuteMicrophone(bool),
+    /// Explains why a monitor cannot be controlled.
+    ScreenHelp(String),
+    RetryScreens,
+    HideScreen,
+    Shortcut(String),
+    AddShortcut,
+    Add(Shortcut),
+    /// Choose a file, or a folder.
+    Browse(bool),
     /// Opens the download page of the newer version.
     Update,
 }
@@ -47,6 +71,8 @@ pub enum Action {
 pub enum Slider {
     Volume,
     App(String),
+    /// Monitor id.
+    Brightness(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -55,6 +81,8 @@ pub enum Module {
     Performance,
     Network,
     Audio,
+    Brightness,
+    Shortcuts,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -128,6 +156,14 @@ pub struct Scene<'a> {
     pub palette: Palette,
     pub devices: &'a [Device],
     pub live: &'a Snapshot,
+    pub screens: &'a [Screen],
+    /// Monitor explained in `View::ScreenHelp`.
+    pub help: Option<(&'a Screen, Retry)>,
+    /// Pixels of each shortcut's icon.
+    pub icons: &'a [Option<Vec<u8>>],
+    /// Programs to choose from, once they are known.
+    pub apps: Option<&'a [Shortcut]>,
+    pub filter: &'a str,
     pub history: &'a [Sample],
     pub hover: Option<Action>,
     pub focus: Option<Action>,
@@ -147,7 +183,7 @@ pub struct Scene<'a> {
 }
 
 /// Height that shows the whole summary, matching what `Scene::summary` draws.
-pub fn summary_height(config: &Config, devices: &[Device], update: bool) -> f32 {
+pub fn summary_height(config: &Config, devices: &[Device], update: bool, screens: &[Screen]) -> f32 {
     let online: Vec<&Device> = devices.iter().filter(|d| d.online).collect();
     let on = config.summary;
     let mut blocks = Vec::new();
@@ -167,6 +203,12 @@ pub fn summary_height(config: &Config, devices: &[Device], update: bool) -> f32 
     if on.audio {
         blocks.push(VOLUME);
     }
+    if on.brightness && !screens.is_empty() {
+        blocks.push(screens_height(screens));
+    }
+    if on.shortcuts {
+        blocks.push(shortcuts_height(config.shortcuts.len()));
+    }
     if blocks.is_empty() {
         blocks.push(EMPTY);
     }
@@ -181,6 +223,26 @@ const PERFORMANCE: f32 = 109.0;
 const NETWORK: f32 = 61.0;
 const VOLUME: f32 = 74.0;
 const UPDATE: f32 = 52.0;
+/// A monitor in the brightness section, and one that does not answer.
+const SCREEN: f32 = 58.0;
+const SILENT: f32 = 32.0;
+/// Shortcuts in a row, and its height.
+const SHORTCUTS: usize = 6;
+const SHORTCUT: f32 = 66.0;
+
+fn screen_height(screen: &Screen) -> f32 {
+    if screen.level.is_some() { SCREEN } else { SILENT }
+}
+
+fn screens_height(screens: &[Screen]) -> f32 {
+    16.0 + screens.iter().map(screen_height).sum::<f32>()
+}
+
+fn shortcuts_height(shortcuts: usize) -> f32 {
+    // One more place, to add another.
+    let places = (shortcuts + 1).min(MAX);
+    if shortcuts == 0 { UPDATE } else { 12.0 + SHORTCUT * places.div_ceil(SHORTCUTS) as f32 }
+}
 
 fn gap(config: &Config) -> f32 {
     if config.compact { 8.0 } else { 14.0 }
@@ -204,6 +266,8 @@ impl Scene<'_> {
             View::System => d.system(),
             View::Audio => d.audio(),
             View::Settings => d.settings(),
+            View::Pick => d.pick(),
+            View::ScreenHelp => d.screen_help(),
         }
         c.unclip();
         let content = d.y + self.scroll + PAD - gap(self.config);
@@ -391,18 +455,29 @@ impl Draw<'_> {
         if on.audio {
             self.volume();
         }
-        if !(on.batteries || on.performance || on.network || on.audio) {
+        let brightness = on.brightness && !self.s.screens.is_empty();
+        if brightness {
+            self.brightness();
+        }
+        if on.shortcuts {
+            self.shortcuts();
+        }
+        if !(on.batteries || on.performance || on.network || on.audio || brightness || on.shortcuts) {
             self.message(self.t.summary_empty, "");
         }
     }
 
     fn update(&mut self, version: Version) {
-        let (c, t) = (self.c, self.t);
         let r = self.card(UPDATE);
-        let w = c.width(t.download, 14.0, Strong).ceil() + 28.0;
-        let text = Rect::new(r.x + 14.0, r.y, r.w - w - 34.0, r.h);
-        c.text(&(t.update_available)(&version.to_string()), text, 14.0, Medium, Left, self.p.text);
-        self.button(Rect::new(r.right() - w - 10.0, r.y + 10.0, w, 32.0), t.download, true, Action::Update);
+        self.offer(r, &(self.t.update_available)(&version.to_string()), self.t.download, true, Action::Update);
+    }
+
+    /// A line of text with a button.
+    fn offer(&mut self, r: Rect, text: &str, label: &str, primary: bool, action: Action) {
+        let w = self.c.width(label, 14.0, Strong).ceil() + 28.0;
+        let line = Rect::new(r.x + 14.0, r.y, r.w - w - 34.0, r.h);
+        self.c.text(text, line, 14.0, Medium, Left, self.p.text);
+        self.button(Rect::new(r.right() - w - 10.0, r.y + 10.0, w, 32.0), label, primary, action);
     }
 
     fn tiles(&mut self, online: &[&Device]) {
@@ -530,6 +605,165 @@ impl Draw<'_> {
         c.text(name, Rect { w: line.w - 50.0, ..line }, 14.0, Medium, Left, p.text);
         c.text(&format!("{}%", audio.volume), line, 14.0, Normal, Right, p.muted);
         self.slider(Rect::new(r.x, r.y + 26.0, r.w, 24.0), audio.volume, Slider::Volume);
+    }
+
+    fn brightness(&mut self) {
+        let (c, p, t) = (self.c, self.p, self.t);
+        let r = self.card(screens_height(self.s.screens)).pad(14.0, 12.0);
+        let mut y = r.y;
+        for screen in self.s.screens {
+            let line = Rect { y, h: 20.0, ..r };
+            y += screen_height(screen);
+            let name = if screen.name.is_empty() { t.brightness.to_string() } else { (t.brightness_of)(&screen.name) };
+            let Some(level) = screen.level else {
+                let action = Action::ScreenHelp(screen.id.clone());
+                let color = if self.hovered(&action) { p.text } else { p.muted };
+                c.text(&name, Rect { w: line.w - 130.0, ..line }, 14.0, Medium, Left, p.muted);
+                c.text(t.no_answer, Rect { w: line.w - 26.0, ..line }, 14.0, Normal, Right, color);
+                c.icon(icons::INFO, line.right() - 18.0, y - SILENT + 1.0, 18.0, color, 1.8);
+                let hit = line.pad(-8.0, -5.0);
+                self.ring(hit, 6.0, &action);
+                self.hits.push(Hit { rect: hit, action });
+                continue;
+            };
+            c.text(&name, Rect { w: line.w - 80.0, ..line }, 14.0, Medium, Left, p.text);
+            let mut end = line;
+            if screen.unconfirmed {
+                let hit = Rect::new(line.right() - 22.0, line.y - 4.0, 28.0, 28.0);
+                let action = Action::ScreenHelp(screen.id.clone());
+                let color = if self.hovered(&action) { p.text } else { p.muted };
+                c.icon(icons::INFO, line.right() - 18.0, line.y + 1.0, 18.0, color, 1.8);
+                self.ring(hit, 6.0, &action);
+                self.hits.push(Hit { rect: hit, action });
+                end.w -= 26.0;
+            }
+            c.text(&format!("{level}%"), end, 14.0, Normal, Right, p.muted);
+            self.slider(Rect::new(r.x, line.y + 26.0, r.w, 24.0), level, Slider::Brightness(screen.id.clone()));
+        }
+    }
+
+    /// How to let the PC control a monitor that does not answer.
+    fn screen_help(&mut self) {
+        let (c, p, t) = (self.c, self.p, self.t);
+        let Some((screen, retry)) = self.s.help else { return };
+        let name = if screen.name.is_empty() { "monitor" } else { &screen.name };
+        let (title, why, steps, tip) = if screen.level.is_some() {
+            (t.unconfirmed_help, t.unconfirmed_why, t.unconfirmed_steps, t.unconfirmed_tip)
+        } else {
+            (t.screen_help, t.screen_why, t.screen_steps, t.screen_tip)
+        };
+        let r = Rect::new(PAD, self.y, INNER, 400.0);
+        let mut y = r.y + 4.0;
+        y += c.paragraph(&title(name), Rect { y, ..r }, 16.0, Strong, p.text) + 8.0;
+        y += c.paragraph(why, Rect { y, ..r }, 14.0, Normal, p.muted) + 18.0;
+        for (i, step) in steps.into_iter().enumerate() {
+            let dot = Rect::new(r.x, y - 2.0, 24.0, 24.0);
+            c.fill(dot, 12.0, p.raised);
+            c.text(&(i + 1).to_string(), dot, 13.0, Strong, Center, p.text);
+            y += c.paragraph(step, Rect::new(r.x + 36.0, y, r.w - 36.0, 100.0), 14.0, Normal, p.text) + 14.0;
+        }
+        y += c.paragraph(tip, Rect { y: y + 4.0, ..r }, 13.0, Normal, p.muted) + 22.0;
+        let mut x = r.x;
+        if screen.level.is_none() {
+            let w = c.width(t.retry, 14.0, Strong).ceil() + 32.0;
+            self.button(Rect::new(x, y, w, 36.0), t.retry, true, Action::RetryScreens);
+            x += w + 8.0;
+        }
+        let hide = c.width(t.hide_screen, 14.0, Strong).ceil() + 32.0;
+        self.button(Rect::new(x, y, hide, 36.0), t.hide_screen, false, Action::HideScreen);
+        let status = match retry {
+            _ if screen.level.is_some() => "",
+            Retry::Idle => "",
+            Retry::Asking => t.retrying,
+            Retry::Failed => t.retry_failed,
+        };
+        c.text(status, Rect::new(r.x, y + 44.0, r.w, 20.0), 13.0, Normal, Left, if retry == Retry::Failed { p.warn } else { p.muted });
+        self.y = y + 64.0 + gap(self.s.config);
+    }
+
+    fn shortcuts(&mut self) {
+        let (c, p, t) = (self.c, self.p, self.t);
+        let all = &self.s.config.shortcuts;
+        let r = self.card(shortcuts_height(all.len()));
+        if all.is_empty() {
+            return self.offer(r, t.shortcuts_empty, t.add, false, Action::AddShortcut);
+        }
+        let w = (r.w - 12.0) / SHORTCUTS as f32;
+        let cell = |i: usize| Rect::new(r.x + 6.0 + w * (i % SHORTCUTS) as f32, r.y + 6.0 + SHORTCUT * (i / SHORTCUTS) as f32, w, SHORTCUT);
+        for (i, shortcut) in all.iter().enumerate() {
+            let o = self.cell(cell(i), &shortcut.name, Action::Shortcut(shortcut.path.clone()));
+            match self.s.icons.get(i) {
+                Some(Some(pixels)) => c.image(pixels, ICON as u32, o),
+                _ => c.icon(icons::FILE, o.x, o.y, o.w, p.muted, 1.5),
+            }
+        }
+        if all.len() < MAX {
+            let o = self.cell(cell(all.len()), t.add, Action::AddShortcut);
+            c.icon(icons::PLUS, o.x + 3.0, o.y + 3.0, 22.0, p.muted, 1.8);
+        }
+    }
+
+    /// Background and caption of a shortcut. Returns the place for its icon.
+    fn cell(&mut self, r: Rect, caption: &str, action: Action) -> Rect {
+        let (c, p) = (self.c, self.p);
+        let hovered = self.hovered(&action);
+        if hovered {
+            c.fill(r.inset(2.0), 6.0, p.raised);
+        }
+        let color = if hovered { p.text } else { p.muted };
+        c.text(caption, Rect::new(r.x + 5.0, r.y + 42.0, r.w - 10.0, 18.0), 11.0, Normal, Center, color);
+        self.ring(r.inset(1.0), 6.0, &action);
+        self.hits.push(Hit { rect: r, action });
+        Rect::new(r.x + (r.w - 28.0) / 2.0, r.y + 10.0, 28.0, 28.0)
+    }
+
+    // Choosing a shortcut
+
+    fn pick(&mut self) {
+        let (c, p, t) = (self.c, self.p, self.t);
+        let r = self.card(44.0);
+        c.stroke(r.inset(0.5), 8.0, p.accent, 1.0);
+        c.icon(icons::SEARCH, r.x + 14.0, r.y + 13.0, 18.0, p.muted, 1.8);
+        let field = Rect::new(r.x + 42.0, r.y, r.w - 56.0, r.h);
+        if self.s.filter.is_empty() {
+            c.text(t.search_apps, field, 14.0, Normal, Left, p.muted);
+        } else {
+            c.text(self.s.filter, field, 14.0, Normal, Left, p.text);
+            let end = field.x + c.width(self.s.filter, 14.0, Normal).min(field.w) + 1.0;
+            c.fill(Rect::new(end, r.y + 13.0, 1.0, 18.0), 0.0, p.text);
+        }
+        if self.s.filter.is_empty() {
+            let r = self.card(84.0);
+            self.row(Rect { h: 42.0, ..r }, t.browse_file, Some(icons::FILE), Action::Browse(false));
+            self.row(Rect { y: r.y + 42.0, h: 42.0, ..r }, t.browse_folder, Some(icons::FOLDER), Action::Browse(true));
+        }
+        let Some(apps) = self.s.apps else { return self.message(t.loading_apps, "") };
+        let found = matching(apps, self.s.filter);
+        if found.is_empty() {
+            return self.message(t.no_apps, "");
+        }
+        let r = self.card(38.0 * found.len() as f32);
+        for (i, app) in found.into_iter().enumerate() {
+            self.row(Rect { y: r.y + 38.0 * i as f32, h: 38.0, ..r }, &app.name, None, Action::Add(app.clone()));
+        }
+    }
+
+    fn row(&mut self, r: Rect, label: &str, icon: Option<&str>, action: Action) {
+        let (c, p) = (self.c, self.p);
+        // The list of apps is long; what is scrolled out only needs to be reachable.
+        if r.bottom() > TOP && r.y < self.s.height {
+            if self.hovered(&action) {
+                c.fill(r.inset(2.0), 6.0, p.raised);
+            }
+            let mut text = r.pad(14.0, 0.0);
+            if let Some(icon) = icon {
+                c.icon(icon, text.x, r.y + (r.h - 18.0) / 2.0, 18.0, p.muted, 1.8);
+                text = Rect { x: text.x + 28.0, w: text.w - 28.0, ..text };
+            }
+            c.text(label, text, 14.0, Normal, Left, p.text);
+            self.ring(r, 6.0, &action);
+        }
+        self.hits.push(Hit { rect: r, action });
     }
 
     fn slider(&mut self, r: Rect, value: u8, slider: Slider) {
@@ -931,6 +1165,8 @@ fn settings(c: &Config, t: &'static Text, autostart: bool, sensor: bool) -> Vec<
                 (t.performance, module(c.summary.performance, Module::Performance)),
                 (t.network, module(c.summary.network, Module::Network)),
                 (t.tab_audio, module(c.summary.audio, Module::Audio)),
+                (t.brightness, module(c.summary.brightness, Module::Brightness)),
+                (t.shortcuts, module(c.summary.shortcuts, Module::Shortcuts)),
             ],
         ),
         (
