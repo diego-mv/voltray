@@ -2,8 +2,8 @@
 2 ICON "tray-dark.ico"
 3 ICON "tray-light.ico"
 1 VERSIONINFO
-FILEVERSION 0,3,0,0
-PRODUCTVERSION 0,3,0,0
+FILEVERSION 0,3,1,0
+PRODUCTVERSION 0,3,1,0
 BEGIN
   BLOCK "StringFileInfo"
   BEGIN
@@ -11,8 +11,8 @@ BEGIN
     BEGIN
       VALUE "FileDescription", "Voltray"
       VALUE "ProductName", "Voltray"
-      VALUE "FileVersion", "0.3.0"
-      VALUE "ProductVersion", "0.3.0"
+      VALUE "FileVersion", "0.3.1"
+      VALUE "ProductVersion", "0.3.1"
     END
   END
   BLOCK "VarFileInfo"
